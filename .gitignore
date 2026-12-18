@@ -1,0 +1,19 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Packaging and local environments
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+
+# Runtime outputs
+outputs/
+.hydra/

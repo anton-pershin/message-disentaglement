@@ -1,0 +1,6 @@
+# Validator-facing defaults; command-line key=value values override these nulls.
+input_jsonl: null
+output_json: null
+
+logging:
+  level: INFO
