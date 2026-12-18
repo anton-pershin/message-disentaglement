@@ -43,7 +43,19 @@ Any implementation is validated by the validation subproject at `https://github.
 
 Full validation is invoked through the validation subproject’s command-line interface. A full-validation request identifies the solution revision and uses the registered full-validation profile for message-disentanglement. The validation subproject supplies label-free input threads, executes the solution, and evaluates its predictions against the separately retained ground-truth labels.
 
-Only a completed full-validation run can certify an implementation as accepted. Partial validation uses the same command-line interface with a modified profile configuration and provides diagnostic feedback only. The validation spec will define the exact commands, profile configuration, acceptance criteria, and result format. Once the validation subproject is ready, this section shall be updated with its concrete invocation procedure.
+Only a completed full-validation run can certify an implementation as accepted. The validation spec defines the profile configuration, acceptance criteria, and result format.
+
+Invoke full validation from the validation repository root:
+
+```bash
+python validation_cli.py repo=https://github.com/anton-pershin/message-disentaglement commit=<implementation-commit> output_json=<output-path> solution_overrides="" profile=default
+```
+
+Invoke diagnostic partial validation with a complete modified profile:
+
+```bash
+python validation_cli_partial.py repo=https://github.com/anton-pershin/message-disentaglement commit=<implementation-commit> output_json=<output-path> solution_overrides="" profile=default partial_config=<complete-modified-profile-path>
+```
 
 ### 4. Overall solution design
 
