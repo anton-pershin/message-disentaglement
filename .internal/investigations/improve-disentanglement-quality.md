@@ -1,6 +1,6 @@
 # Improve disentanglement quality
 
-**Status**: active
+**Status**: active — accepted implementation validated; awaiting integration into `main`
 
 ## Objective
 
@@ -36,6 +36,8 @@ The best diagnostic candidate uses one `gpt-6-luna` request per thread. It asks 
 
 The numerical evidence is in [the experiment summary](evidence/improve-disentanglement-quality-summary.json).
 
+Full-validation run `20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37` accepted the Spec 03 implementation at commit `9ab6c4a2b2bc72ce5d5c23c486f3e705d62a2d4c`. Every project criterion is accepted. VM8 is `0.9640491352`, and VM9 is `0.7529992943`. The run directory is `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37`. This satisfies the investigation objective for that implementation. Project completion still requires integration into `main`.
+
 ## Contexts
 
 | ID | Solution implementation | Validation setup | Runtime and environment | Baseline |
@@ -50,6 +52,7 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 | C8 | Spec 03 implementation candidate in the pre-push workspace | First 30 label-free threads retained in C1; local scoring only | Actual CLI, `httpx`, `gpt-6-luna`, low reasoning, 32 concurrent API requests | C1 and C6 |
 | C9 | Spec 03 implementation, commit `1832ead7...` | Official partial validation, first 100 threads, run `20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30` | Validator-managed isolated venv and exact pushed commit | C8 |
 | C10 | Same implementation as C9 | Official full validation, all 1,417 threads, run `20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700` | Same as C9; one correction retry | C9 |
+| C11 | Spec 03 implementation, commit `9ab6c4a...`, with three correction attempts | Official full validation, all 1,417 threads, run `20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37` | Validator-managed isolated venv and exact pushed commit | C10 |
 
 ## Current understanding
 
@@ -68,11 +71,12 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 - The implemented CLI candidate completed the 30-thread prefix with VM8 `0.9493795832` and VM9 `0.7333333333`. All input text and person IDs remained aligned.
 - Official partial validation on 100 threads accepted every project criterion, with VM8 `0.9499395277` and VM9 `0.71`.
 - The first official full run did not produce predictions. One thread remained incomplete after one correction retry, so quality metrics could not be computed. One correction attempt is not reliable enough for the full population.
+- After the retry policy was increased to three attempts, the second official full run accepted every project criterion. VM6 was `0.9658355264`, VM7 `0.9640644675`, VM8 `0.9640491352`, and VM9 `0.7529992943`. The run completed in about 4 minutes 12 seconds, within the 600-second limit.
 - The user credential file remains resolvable when `HOME` is absent because Python resolves the system home directory. No credential value was recorded in the evidence.
 
 ### Tentative or unresolved
 
-- The 400-thread diagnostic result does not prove that the full 1,417-thread run will pass. Full validation is still required.
+- The accepted full result applies only to solution commit `9ab6c4a2b2bc72ce5d5c23c486f3e705d62a2d4c`. Any later solution-code change needs a new full run.
 - Adding the 10-message constraint coincided with an exact-rate increase from `0.71` to `0.76` on the repeated 100-thread sample. API variation prevents a firm causal conclusion from that comparison alone.
 - A limit of 32 concurrent API requests is the best tested setting, but full-population throughput and provider rate limits can differ from the samples.
 - One correction retry was sufficient in the 400-thread diagnostic experiments, but not in the first 1,417-thread full run. The implementation needs a bounded policy for repeated invalid output, API errors, rate limits, and timeouts.
@@ -96,6 +100,7 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 | E11 | Does the implemented CLI reproduce the diagnostic quality? | C8 | The actual CLI produced valid output for all 30 threads. VM6 was `0.9502530283`, VM7 `0.9514448388`, VM8 `0.9493795832`, and VM9 `0.7333333333`. [Summary](evidence/improve-disentanglement-quality-summary.json) | Commit the candidate and test an exact pushed revision through the validation service. |
 | E12 | Does the exact pushed revision pass validator-managed partial execution? | C9 | Run `20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30` accepted AC1–AC6. VM8 was `0.9499395277` and VM9 `0.71`. Run directory: `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30`. | Proceed to full validation on the same commit. |
 | E13 | Does the same revision complete full validation? | C10 | Run `20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700` completed with invalid AC1, AC2, AC4, and AC5. One thread omitted index 5 after the only correction retry, so no prediction file was written. AC6 remained accepted. Run directory: `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700`. | Retain the negative result. Increase the default to three bounded correction attempts and include thread indices in execution errors. |
+| E14 | Does three-attempt correction produce an accepted full implementation? | C11 | Run `20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37` accepted AC1–AC6. VM8 was `0.9640491352`, VM9 `0.7529992943`, and the run took about 252 seconds. Run directory: `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37`. | The objective is achieved for commit `9ab6c4a...`. Open the implementation PR for review. Project completion waits for integration into `main`. |
 
 ## Next candidates
 
@@ -105,7 +110,7 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 - [ ] Preserve prediction order and alignment. On final failure, return a non-zero status and remove incomplete output.
 - [ ] Add tests with a mock API for valid output, malformed JSON, missing and duplicate indices, retry behavior, rate limits, timeouts, unavailable service, credential failure, and incomplete output cleanup.
 - [ ] Use a real HTTP client dependency that the validator recognizes as external API use. Honor the unavailable-API test signal and environment base-URL override. Fail before prediction output in that scenario.
-- [ ] Run partial validation on a pushed implementation for diagnostic feedback. Then run full validation on the unchanged `default` profile and record the run in `.internal/validation-results.md`.
+- [x] Run partial validation on a pushed implementation for diagnostic feedback. Then run full validation on the unchanged `default` profile and record the runs in `.internal/validation-results.md` and this investigation.
 - [ ] If VM9 remains below target, test a second independent semantic pass or a constrained repair pass. Do not select repairs with ground-truth labels.
 - [ ] If runtime approaches the limit, test bounded changes to the concurrency limit and request timeout. Do not assume that more concurrent requests improve throughput.
 
