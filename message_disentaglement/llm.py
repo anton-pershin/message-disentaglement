@@ -251,7 +251,7 @@ class CredentialResolver:  # pylint: disable=too-few-public-methods
             names.append("CAILA_API_KEY")
         names_description = ", ".join(repr(candidate) for candidate in names)
         contents: str | None = None
-        read_error: OSError | RuntimeError | None = None
+        read_error: OSError | RuntimeError | UnicodeError | None = None
         for candidate in names:
             environment_value = self._environment.get(candidate)
             if environment_value and environment_value.strip():
@@ -260,7 +260,7 @@ class CredentialResolver:  # pylint: disable=too-few-public-methods
                 try:
                     path = Path(self._settings.api_key_file).expanduser()
                     contents = path.read_text(encoding="utf-8")
-                except (OSError, RuntimeError) as error:
+                except (OSError, RuntimeError, UnicodeError) as error:
                     read_error = error
             if contents is None:
                 continue

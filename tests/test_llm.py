@@ -197,6 +197,14 @@ class CredentialResolverTests(unittest.TestCase):
         resolver = CredentialResolver(settings, {"CAILA_API_KEY": "legacy-key"})
         self.assertEqual(resolver.resolve(), "legacy-key")
 
+    def test_non_utf8_file_does_not_hide_legacy_environment_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "credentials.sh"
+            path.write_bytes(b"\xff\xfe\x00invalid-utf8")
+            settings = LLMSettings(api_key_file=str(path))
+            resolver = CredentialResolver(settings, {"CAILA_API_KEY": "legacy-key"})
+            self.assertEqual(resolver.resolve(), "legacy-key")
+
     def test_custom_environment_name_has_no_legacy_fallback(self) -> None:
         settings = LLMSettings(
             api_key_env="CUSTOM_API_KEY", api_key_file="/file/that/does/not/exist"
