@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Solution and full-validation report for LLM message disentanglement, specification 03.">
+  <meta name="theme-color" content="#102f35">
+  <title>LLM disentanglement — solution and validation report</title>
+  <link rel="stylesheet" href="report.css">
+  <script src="report.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to report</a>
+  <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#overview" aria-label="Report overview">
+        <span class="brand-mark" aria-hidden="true">M/</span>
+        <span>Message disentanglement <small>Spec 03 · PR #4</small></span>
+      </a>
+      <nav class="nav" aria-label="Report sections">
+        <a href="#solution">Solution</a>
+        <a href="#quality">Quality</a>
+        <a href="#validation">Validation</a>
+      </nav>
+      <span class="status-pill"><span aria-hidden="true"></span> Accepted</span>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero shell" id="overview" aria-labelledby="page-title">
+      <div class="hero-copy">
+        <p class="eyebrow">Implementation report · 19 December 2026</p>
+        <h1 id="page-title">Mixed messages.<br><em>Clear conversations.</em></h1>
+        <p class="lede">An external LLM now recovers conversation membership from label-free message text, order, and person IDs. Strict validation and bounded correction turn each model response into a complete, ordered prediction.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#solution">Explore the solution <span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="#validation">See the evidence</a>
+        </div>
+        <div class="commit-line">
+          <span>Validated solution</span>
+          <code>9ab6c4a2</code>
+          <span>·</span>
+          <span>Profile</span>
+          <code>default</code>
+        </div>
+      </div>
+
+      <aside class="verdict-card" aria-label="Full validation verdict">
+        <div class="verdict-top"><span>FULL VALIDATION</span><span>ALL 1,417 THREADS</span></div>
+        <div class="acceptance-ring">
+          <svg viewBox="0 0 180 180" role="img" aria-label="Six of six acceptance criteria accepted">
+            <circle class="ring-track" cx="90" cy="90" r="70" pathLength="100"></circle>
+            <circle class="ring-value hero-ring" cx="90" cy="90" r="70" pathLength="100"></circle>
+          </svg>
+          <div class="ring-label"><strong><span data-count="6">6</span>/6</strong><span>criteria accepted</span></div>
+        </div>
+        <div class="verdict-metrics">
+          <div><span>Macro pairwise F1</span><strong>96.4<small>%</small></strong><span class="metric-note">Required ≥ 80%</span></div>
+          <div><span>Exact thread recovery</span><strong>75.3<small>%</small></strong><span class="metric-note">Required ≥ 50%</span></div>
+        </div>
+        <p class="verdict-foot"><span class="live-dot" aria-hidden="true"></span> Implementation accepted by the independent validator</p>
+      </aside>
+    </section>
+
+    <section class="shell stat-strip" aria-label="Validation population and runtime">
+      <div><strong data-count="1417">1,417</strong><span>interleaved threads</span></div>
+      <div><strong data-count="44678">44,678</strong><span>messages preserved</span></div>
+      <div><strong data-count="3553">3,553</strong><span>source conversations</span></div>
+      <div><strong><span data-count="252">252</span><small>s</small></strong><span>full-validation runtime</span></div>
+    </section>
+
+    <section class="section shell" id="solution" aria-labelledby="solution-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">01 · The solution</p><h2 id="solution-title">A pipeline that reads context before it labels.</h2></div>
+        <p>One initial API request handles one interleaved thread. The prompt uses semantic continuity, question–answer relations, topic, references, message order, and speaker-turn constraints. Ground-truth labels never enter the request.</p>
+      </div>
+
+      <article class="demo-card" aria-labelledby="demo-title">
+        <div class="demo-head">
+          <div><span class="overline">Interactive example</span><h3 id="demo-title">Watch two conversations separate.</h3></div>
+          <div class="demo-controls">
+            <button class="button secondary compact" id="demo-reset" type="button">Reset</button>
+            <button class="button primary compact" id="demo-run" type="button">Run example <span aria-hidden="true">→</span></button>
+          </div>
+        </div>
+        <div class="demo-grid">
+          <div class="input-pane">
+            <div class="pane-label"><span>Label-free input</span><small>Interleaved order</small></div>
+            <div class="message-list" id="demo-input">
+              <div class="demo-message" data-index="0" data-person="Person_A" data-conversation="a" data-text="Can we move tomorrow's meeting?"><span>A</span><p>Can we move tomorrow's meeting?</p><small>00 · Person_A</small></div>
+              <div class="demo-message" data-index="1" data-person="Person_A" data-conversation="b" data-text="Did you finish the budget?"><span>A</span><p>Did you finish the budget?</p><small>01 · Person_A</small></div>
+              <div class="demo-message" data-index="2" data-person="Person_B" data-conversation="a" data-text="Yes—10:30 works better."><span>B</span><p>Yes—10:30 works better.</p><small>02 · Person_B</small></div>
+              <div class="demo-message" data-index="3" data-person="Person_B" data-conversation="b" data-text="Almost. I need your travel costs."><span>B</span><p>Almost. I need your travel costs.</p><small>03 · Person_B</small></div>
+              <div class="demo-message" data-index="4" data-person="Person_A" data-conversation="a" data-text="Perfect. Book the small room."><span>A</span><p>Perfect. Book the small room.</p><small>04 · Person_A</small></div>
+              <div class="demo-message" data-index="5" data-person="Person_A" data-conversation="b" data-text="I'll send them tonight."><span>A</span><p>I'll send them tonight.</p><small>05 · Person_A</small></div>
+              <div class="demo-message" data-index="6" data-person="Person_B" data-conversation="a" data-text="See you at 10:30."><span>B</span><p>See you at 10:30.</p><small>06 · Person_B</small></div>
+              <div class="demo-message" data-index="7" data-person="Person_B" data-conversation="b" data-text="Great. Then we can close it."><span>B</span><p>Great. Then we can close it.</p><small>07 · Person_B</small></div>
+            </div>
+          </div>
+          <div class="demo-flow" aria-hidden="true"><span></span><b>LLM</b><span></span></div>
+          <div class="output-pane">
+            <div class="pane-label"><span>Predicted partition</span><small>Same source order</small></div>
+            <div class="conversation conversation-a" id="conversation-a"><h4><span></span> conversation_0</h4><div class="conversation-messages"><p class="empty-lane">Planning messages appear here.</p></div></div>
+            <div class="conversation conversation-b" id="conversation-b"><h4><span></span> conversation_1</h4><div class="conversation-messages"><p class="empty-lane">Budget messages appear here.</p></div></div>
+          </div>
+        </div>
+        <p class="demo-status" id="demo-status" aria-live="polite">Press “Run example” to animate a valid partition. This example is illustrative; validation metrics below come from the recorded full run.</p>
+      </article>
+
+      <div class="pipeline" aria-label="Solution pipeline">
+        <div class="pipeline-track" aria-hidden="true"><span></span></div>
+        <div class="pipeline-step"><span>01</span><strong>Validate input</strong><p>Read every JSONL record before inference.</p></div>
+        <div class="pipeline-step"><span>02</span><strong>Build prompt</strong><p>Send only index, text, and person ID.</p></div>
+        <div class="pipeline-step"><span>03</span><strong>Infer partition</strong><p>Use at most 32 concurrent API requests.</p></div>
+        <div class="pipeline-step"><span>04</span><strong>Check and correct</strong><p>Require every index once; correct up to 3 times.</p></div>
+        <div class="pipeline-step"><span>05</span><strong>Write atomically</strong><p>Preserve order or leave no output on failure.</p></div>
+      </div>
+
+      <div class="feature-grid">
+        <article><span class="feature-number">32</span><h3>Bounded concurrency</h3><p>Python threads wait on remote inference. The executor retains input order and cancels queued work after a terminal failure.</p></article>
+        <article><span class="feature-number">0</span><h3>Ground-truth labels sent</h3><p>The validator retains source membership. The solution receives only label-free messages and never uses scores to choose a response.</p></article>
+        <article><span class="feature-number">3</span><h3>Correction attempts</h3><p>Missing or duplicate indices trigger label-free feedback. Invalid output after the bounded sequence fails without a prediction file.</p></article>
+      </div>
+    </section>
+
+    <section class="section quality-section" id="quality" aria-labelledby="quality-title">
+      <div class="shell">
+        <div class="section-heading light">
+          <div><p class="eyebrow">02 · Quality</p><h2 id="quality-title">The precision gap is closed.</h2></div>
+          <p>The baseline merged every conversation, so recall was perfect and precision was low. The LLM partitioner balances both measures and recovers three quarters of all thread partitions exactly.</p>
+        </div>
+
+        <div class="quality-layout">
+          <article class="chart-card">
+            <div class="chart-head"><div><span class="overline">Full validation · default profile</span><h3>Baseline compared with the LLM solution</h3></div><div class="legend"><span class="baseline-key">Baseline</span><span class="final-key">LLM solution</span></div></div>
+            <div class="metric-chart" id="metric-chart">
+              <div class="metric-row" style="--baseline:40.6164;--final:96.5836">
+                <div class="metric-title"><strong>VM6 · Macro pairwise precision</strong><span>Diagnostic</span></div>
+                <div class="bar-line"><span>40.6%</span><div class="bar-track"><i class="bar baseline-bar"></i></div></div>
+                <div class="bar-line"><span>96.6%</span><div class="bar-track"><i class="bar final-bar"></i></div></div>
+              </div>
+              <div class="metric-row" style="--baseline:100;--final:96.4064">
+                <div class="metric-title"><strong>VM7 · Macro pairwise recall</strong><span>Diagnostic</span></div>
+                <div class="bar-line"><span>100%</span><div class="bar-track"><i class="bar baseline-bar"></i></div></div>
+                <div class="bar-line"><span>96.4%</span><div class="bar-track"><i class="bar final-bar"></i></div></div>
+              </div>
+              <div class="metric-row threshold-row" style="--baseline:57.2522;--final:96.4049;--threshold:80">
+                <div class="metric-title"><strong>VM8 · Macro pairwise F1</strong><span>Threshold 80%</span></div>
+                <div class="bar-line"><span>57.3%</span><div class="bar-track"><i class="bar baseline-bar"></i></div></div>
+                <div class="bar-line"><span>96.4%</span><div class="bar-track threshold-track"><i class="bar final-bar"></i><b class="threshold-marker" aria-label="80 percent threshold"></b></div></div>
+              </div>
+              <div class="metric-row threshold-row" style="--baseline:0;--final:75.2999;--threshold:50">
+                <div class="metric-title"><strong>VM9 · Exact thread recovery</strong><span>Threshold 50%</span></div>
+                <div class="bar-line"><span>0%</span><div class="bar-track"><i class="bar baseline-bar"></i></div></div>
+                <div class="bar-line"><span>75.3%</span><div class="bar-track threshold-track"><i class="bar final-bar"></i><b class="threshold-marker" aria-label="50 percent threshold"></b></div></div>
+              </div>
+            </div>
+            <p class="chart-note">Bars show percentages. VM6 and VM7 are diagnostic only. The small recall decrease has no separate acceptance threshold; VM8 and VM9 are the project quality targets.</p>
+            <p class="chart-note">Exact diagnostic values: VM6 = 0.9658355264 and VM7 = 0.9640644675. Exact acceptance values: VM8 = 0.9640491352 and VM9 = 0.7529992943.</p>
+          </article>
+
+          <div class="gauge-column">
+            <article class="gauge-card">
+              <div class="gauge">
+                <svg viewBox="0 0 140 140" role="img" aria-label="VM8 is 96.4 percent, above the 80 percent threshold"><circle class="gauge-track" cx="70" cy="70" r="54" pathLength="100"></circle><circle class="gauge-value" cx="70" cy="70" r="54" pathLength="100" style="--value:96.4049"></circle></svg>
+                <div><strong>96.4%</strong><span>VM8 · F1</span></div>
+              </div>
+              <p><strong>+39.1 points</strong> over the baseline</p><span class="pass-label">PASS · margin +16.4 points</span>
+            </article>
+            <article class="gauge-card coral-gauge">
+              <div class="gauge">
+                <svg viewBox="0 0 140 140" role="img" aria-label="VM9 is 75.3 percent, above the 50 percent threshold"><circle class="gauge-track" cx="70" cy="70" r="54" pathLength="100"></circle><circle class="gauge-value" cx="70" cy="70" r="54" pathLength="100" style="--value:75.2999"></circle></svg>
+                <div><strong>75.3%</strong><span>VM9 · Exact</span></div>
+              </div>
+              <p><strong>1,067 of 1,417</strong> partitions recovered exactly</p><span class="pass-label">PASS · margin +25.3 points</span>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="validation" aria-labelledby="validation-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">03 · Independent validation</p><h2 id="validation-title">Every acceptance criterion passes.</h2></div>
+        <p>The validator cloned the exact solution commit, removed ground-truth labels before execution, retained predictions, and evaluated alignment, coverage, dataset-independent execution, quality, and failure reporting.</p>
+      </div>
+
+      <div class="criteria-grid" aria-label="Accepted project criteria">
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC1 · Valid predictions</strong><p>VM1 and VM4 confirm valid persistence and exact input preservation.</p></div><b>ACCEPTED</b></article>
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC2 · Complete coverage</strong><p>VM2 and VM3 both equal 1.0 for thread and message coverage.</p></div><b>ACCEPTED</b></article>
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC3 · Dataset execution</strong><p>VM5 confirms successful execution with label-free inputs.</p></div><b>ACCEPTED</b></article>
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC4 · Pairwise quality</strong><p>VM8 = 0.9640491352, above the required 0.80.</p></div><b>ACCEPTED</b></article>
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC5 · Exact recovery</strong><p>VM9 = 0.7529992943, above the required 0.50.</p></div><b>ACCEPTED</b></article>
+        <article><span class="check" aria-hidden="true">✓</span><div><strong>AC6 · Failure reporting</strong><p>VM10 confirms prompt, descriptive failures with no output.</p></div><b>ACCEPTED</b></article>
+      </div>
+
+      <div class="journey">
+        <div class="section-subhead"><span class="overline">Validation journey</span><h3>The final result includes the lessons before it.</h3></div>
+        <div class="timeline">
+          <article><span class="timeline-dot neutral"></span><small>18 DEC · BASELINE FULL</small><h4>Computable, but below target</h4><p>VM8 57.3% · VM9 0%. One predicted conversation merged every source conversation.</p><code>20261218T164749…</code></article>
+          <article><span class="timeline-dot success"></span><small>19 DEC · PARTIAL / 100</small><h4>Integration contract passes</h4><p>All criteria accepted. VM8 95.0% · VM9 71.0% in an isolated validator-managed environment.</p><code>20261219T083021…</code></article>
+          <article><span class="timeline-dot failure"></span><small>19 DEC · FIRST FULL</small><h4>One incomplete partition stops output</h4><p>A thread omitted index 5 after one correction. The failed run was retained and the retry bound was revised.</p><code>20261219T083133…</code></article>
+          <article class="final-run"><span class="timeline-dot success"></span><small>19 DEC · FINAL FULL</small><h4>All six criteria accepted</h4><p>Three bounded correction attempts provide complete output. All 1,417 threads finish in about 252 seconds.</p><code>20261219T084139…</code></article>
+        </div>
+      </div>
+
+      <article class="run-card">
+        <div class="run-card-head"><div><span class="overline">Accepted full-validation record</span><h3>Reproducible evidence, exact revision.</h3></div><span class="status-pill large"><span aria-hidden="true"></span> Completed · accepted</span></div>
+        <dl class="run-details">
+          <div><dt>Run ID</dt><dd>20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37</dd></div>
+          <div><dt>Solution commit</dt><dd>9ab6c4a2b2bc72ce5d5c23c486f3e705d62a2d4c</dd></div>
+          <div><dt>Validator commit</dt><dd>3efc9c59d140b2cef330d5ac2c538bfc8a653ea6</dd></div>
+          <div><dt>Scope / profile</dt><dd>full / default / execution_population: all</dd></div>
+          <div><dt>Runtime</dt><dd>2026-12-19 08:41:39–08:45:51 UTC · approximately 252 seconds</dd></div>
+          <div><dt>Artifacts</dt><dd>/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T084139860380Z_d7ea7b358446456bbc8d82cd29ddab37</dd></div>
+        </dl>
+        <div class="command-box"><div><span>Full-validation invocation</span><button id="copy-command" type="button">Copy command</button></div><pre id="validation-command">python validation_cli.py repo=https://github.com/anton-pershin/message-disentaglement commit=9ab6c4a2b2bc72ce5d5c23c486f3e705d62a2d4c output_json=&lt;output-path&gt; solution_overrides="" profile=default</pre></div>
+      </article>
+
+      <div class="proof-strip" aria-label="Implementation verification">
+        <div><strong>32</strong><span>tests passed</span></div><div><strong>36</strong><span>subtests passed</span></div><div><strong>10/10</strong><span>pylint score</span></div><div><strong>2/2</strong><span>CI checks passed</span></div><div><strong>0</strong><span>live calls in unit tests</span></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <div><span class="brand-mark" aria-hidden="true">M/</span><strong>Message disentanglement</strong><p>Specification 03 · External-LLM solution and validation report</p></div>
+      <div class="source-note"><strong>Evidence sources</strong><p>Recorded <code>result.json</code>, <code>metrics.json</code>, and <code>run.json</code>; PR #4 CI; specification and investigation records. Charts round values to one decimal. Exact values appear in the criterion and run cards.</p><a href="https://github.com/anton-pershin/message-disentaglement/pull/4">Open pull request #4 ↗</a></div>
+    </div>
+  </footer>
+</body>
+</html>
