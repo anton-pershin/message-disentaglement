@@ -4,13 +4,13 @@ A pipeline for assigning interleaved messages to conversations. The default meth
 
 ## Requirements and installation
 
-Python 3.10 or later is required. Install the runtime HTTP client before using the default method:
+Python 3.10 or later is required. Install the runtime dependencies before using either method:
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-The baseline disentanglement logic has no external inference or network calls. Install the runtime dependencies before invoking the shared command-line entry point.
+The baseline disentanglement logic has no external inference or network calls. The default method uses an external OpenAI-compatible API.
 
 ## LLM usage
 
@@ -25,7 +25,7 @@ The default configuration uses:
 - At most 32 concurrent API requests. Each initial request handles one interleaved message thread.
 - Prompt constraints of two or three conversations and at least 10 messages per source conversation.
 
-Resolve the API key from `CAILA_API_KEY`. If that variable is absent, the default resolver reads only the `CAILA_API_KEY` assignment from `~/.config/env/common.sh`; it does not execute the file. Keep credentials out of command-line arguments and shared configuration.
+Resolve the API key from `LLM_API_KEY`, then from its assignment in `~/.config/env/common.sh`. If neither source contains it, the resolver checks `CAILA_API_KEY` in the environment and then in that file for backward compatibility. The resolver does not execute the file. A custom `llm.api_key_env` uses only the configured name and does not use the legacy fallback. Keep credentials out of command-line arguments and shared configuration.
 
 Configuration uses Hydra-style `key=value` overrides. For example:
 
@@ -38,9 +38,49 @@ python disentangle.py \
   llm.min_messages_per_conversation=1
 ```
 
-`OPENAI_BASE_URL` overrides the configured base URL. Additional overrides, including `+key=value`, are accepted for validator compatibility. Defaults are recorded in `config/config_disentangle.yaml`.
+The CLI loads `config/config_disentangle.yaml` before applying overrides. This file is the only source of LLM defaults, including the system and correction prompt templates. Ordinary `key=value` and `+key=value` overrides both take precedence. Unrelated Hydra overrides remain accepted for validator compatibility.
+
+`LLM_BASE_URL` overrides `OPENAI_BASE_URL`, which overrides configured `llm.base_url`. The two environment variables are optional. When both are absent, the configured base URL is used.
+
+The system template supports `$conversation_range`, `$min_messages_per_conversation`, and `$speakers`. The correction template supports `$missing_indices`, `$duplicate_indices`, and `$last_message_index`. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code.
 
 The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
+
+## Library use
+
+Load settings from YAML and disentangle in-memory label-free threads directly:
+
+```python
+from message_disentaglement import LLMSettings, disentangle_threads
+
+settings = LLMSettings.from_file("config/config_disentangle.yaml")
+threads = [
+    {
+        "messages": [
+            {"text": "Hello", "person_id": "person_0"},
+            {"text": "Hi", "person_id": "person_1"},
+        ]
+    }
+]
+predictions = disentangle_threads(threads, settings)
+```
+
+The function uses the configured credential resolver by default. Pass `api_key=<consumer-provided-key>` to supply credentials explicitly. It returns predictions in input order and does not invoke the CLI or spawn a subprocess.
+
+Consumers can also construct settings with selected values; omitted values come from the same YAML defaults:
+
+```python
+settings = LLMSettings(
+    base_url="https://provider.example/v1",
+    model="provider-model",
+    system_prompt_template="Disentangle the thread for $speakers.",
+    correction_feedback_template=(
+        "Correct the partition. Missing indices: $missing_indices."
+    ),
+)
+```
+
+Importing `message_disentaglement` does not read configuration, resolve credentials, or perform network activity. Settings and loaded configuration are not process-wide mutable singletons.
 
 ## Baseline usage
 

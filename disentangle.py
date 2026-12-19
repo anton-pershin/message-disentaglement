@@ -3,12 +3,14 @@
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from message_disentaglement.baseline import (
     assign_conversation,
     load_threads,
     write_predictions,
 )
+from message_disentaglement.configuration import load_configuration
 from message_disentaglement.llm import (
     CredentialResolver,
     ExternalAPIError,
@@ -19,7 +21,7 @@ from message_disentaglement.llm import (
 
 
 def parse_arguments(arguments: Sequence[str]) -> dict[str, str]:
-    """Parse Hydra-style overrides and validate required paths."""
+    """Parse Hydra-style overrides for merging over the YAML configuration."""
     config: dict[str, str] = {}
     for argument in arguments:
         key, separator, value = argument.partition("=")
@@ -28,15 +30,12 @@ def parse_arguments(arguments: Sequence[str]) -> dict[str, str]:
                 f"Invalid argument {argument!r}; expected Hydra-style key=value"
             )
         config[key] = value
-    for name in ("input_jsonl", "output_json"):
-        if not config.get(name):
-            raise ValueError(f"Missing or empty required argument: {name}")
     return config
 
 
-def _run_llm(config: dict[str, str]) -> Path:
+def _run_llm(config: dict[str, Any]) -> Path:
     """Validate all input, run the external transformer, and persist predictions."""
-    settings = LLMSettings.from_overrides(config)
+    settings = LLMSettings.from_config(config)
     threads = list(load_threads(config["input_jsonl"]))
     api_key = CredentialResolver(settings).resolve()
     client = OpenAICompatibleClient(settings, api_key)
@@ -45,11 +44,17 @@ def _run_llm(config: dict[str, str]) -> Path:
     return write_predictions(predictions, config["output_json"])
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Resolve arguments and run the selected disentanglement pipeline."""
+def main(
+    argv: Sequence[str] | None = None, *, config_path: str | Path | None = None
+) -> int:
+    """Resolve configuration and run the selected disentanglement pipeline."""
     arguments = sys.argv[1:] if argv is None else argv
     try:
-        config = parse_arguments(arguments)
+        config = load_configuration(parse_arguments(arguments), config_path)
+        for name in ("input_jsonl", "output_json"):
+            value = config.get(name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"Missing or empty required argument: {name}")
         method = config.get("method", "llm")
         if method == "llm":
             output_path = _run_llm(config)

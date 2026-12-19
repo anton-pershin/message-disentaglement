@@ -163,16 +163,53 @@ class SettingsTests(unittest.TestCase):
 class CredentialResolverTests(unittest.TestCase):
     """Resolve credentials without executing assignment files."""
 
-    def test_environment_takes_precedence(self) -> None:
+    def test_default_and_legacy_fallback_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "credentials.sh"
+            path.write_text(
+                "LLM_API_KEY='file-key'\nCAILA_API_KEY='legacy-file-key'\n",
+                encoding="utf-8",
+            )
+            settings = LLMSettings(api_key_file=str(path))
+            cases = (
+                (
+                    {"LLM_API_KEY": " env-key ", "CAILA_API_KEY": "legacy-env"},
+                    "env-key",
+                ),
+                ({"CAILA_API_KEY": "legacy-env"}, "file-key"),
+                ({}, "file-key"),
+            )
+            for environment, expected in cases:
+                with self.subTest(environment=environment, expected=expected):
+                    resolver = CredentialResolver(settings, environment)
+                    self.assertEqual(resolver.resolve(), expected)
+
+            path.write_text("CAILA_API_KEY='legacy-file-key'\n", encoding="utf-8")
+            legacy_environment = CredentialResolver(
+                settings, {"CAILA_API_KEY": " legacy-env-key "}
+            )
+            self.assertEqual(legacy_environment.resolve(), "legacy-env-key")
+            legacy_file = CredentialResolver(settings, {})
+            self.assertEqual(legacy_file.resolve(), "legacy-file-key")
+
+    def test_unreadable_file_does_not_hide_legacy_environment_fallback(self) -> None:
         settings = LLMSettings(api_key_file="/file/that/does/not/exist")
-        resolver = CredentialResolver(settings, {"CAILA_API_KEY": " env-key "})
-        self.assertEqual(resolver.resolve(), "env-key")
+        resolver = CredentialResolver(settings, {"CAILA_API_KEY": "legacy-key"})
+        self.assertEqual(resolver.resolve(), "legacy-key")
+
+    def test_custom_environment_name_has_no_legacy_fallback(self) -> None:
+        settings = LLMSettings(
+            api_key_env="CUSTOM_API_KEY", api_key_file="/file/that/does/not/exist"
+        )
+        with self.assertRaisesRegex(ValueError, "CUSTOM_API_KEY") as context:
+            CredentialResolver(settings, {"CAILA_API_KEY": "legacy-key"}).resolve()
+        self.assertNotIn("legacy-key", str(context.exception))
 
     def test_reads_exported_quoted_assignment(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             path = Path(temporary_directory) / "credentials.sh"
             path.write_text(
-                "OTHER_VALUE=untouched\n" "export CAILA_API_KEY='file-key' # comment\n",
+                "OTHER_VALUE=untouched\n" "export LLM_API_KEY='file-key' # comment\n",
                 encoding="utf-8",
             )
             settings = LLMSettings(api_key_file=str(path))
@@ -188,7 +225,7 @@ class CredentialResolverTests(unittest.TestCase):
                 CredentialResolver(missing, {}).resolve()
 
             path = Path(temporary_directory) / "invalid.sh"
-            path.write_text("CAILA_API_KEY='unterminated\n", encoding="utf-8")
+            path.write_text("LLM_API_KEY='unterminated\n", encoding="utf-8")
             invalid = LLMSettings(api_key_file=str(path))
             with self.assertRaisesRegex(ValueError, "Invalid API key assignment"):
                 CredentialResolver(invalid, {}).resolve()
@@ -197,7 +234,7 @@ class CredentialResolverTests(unittest.TestCase):
 class HttpClientTests(unittest.TestCase):
     """Exercise request payloads and bounded HTTP failure behavior."""
 
-    def test_sends_expected_payload_and_uses_base_url_override(self) -> None:
+    def test_sends_expected_payload_and_uses_primary_base_url_override(self) -> None:
         response = FakeResponse(
             200, {"choices": [{"message": {"content": "partition"}}]}
         )
@@ -206,7 +243,10 @@ class HttpClientTests(unittest.TestCase):
         client = OpenAICompatibleClient(
             settings,
             "secret-key",
-            environment={"OPENAI_BASE_URL": "https://example.invalid/v1/"},
+            environment={
+                "LLM_BASE_URL": "https://example.invalid/v1/",
+                "OPENAI_BASE_URL": "https://legacy.invalid/v1",
+            },
             http_post=post,
         )
         messages = [{"role": "user", "content": "label-free"}]
@@ -221,6 +261,34 @@ class HttpClientTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["messages"], messages)
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer secret-key")
         self.assertEqual(kwargs["timeout"], 120.0)
+
+    def test_legacy_base_url_override_and_configured_fallback(self) -> None:
+        cases = (
+            (
+                {"LLM_BASE_URL": "", "OPENAI_BASE_URL": "https://legacy.invalid/v1/"},
+                "https://config.invalid/v1",
+                "https://legacy.invalid/v1/chat/completions",
+            ),
+            (
+                {},
+                "https://config.invalid/v1/",
+                "https://config.invalid/v1/chat/completions",
+            ),
+        )
+        for environment, configured_url, expected_url in cases:
+            with self.subTest(environment=environment):
+                response = FakeResponse(
+                    200, {"choices": [{"message": {"content": "partition"}}]}
+                )
+                post = FakePost([response])
+                client = OpenAICompatibleClient(
+                    LLMSettings(base_url=configured_url, max_http_attempts=1),
+                    "secret-key",
+                    environment=environment,
+                    http_post=post,
+                )
+                client.complete([])
+                self.assertEqual(post.calls[0][0], expected_url)
 
     def test_forced_unavailability_makes_no_request(self) -> None:
         post = FakePost([])
@@ -342,6 +410,23 @@ class TransformerTests(unittest.TestCase):
         self.assertIn("Person_A and Person_B", request[0]["content"])
         self.assertIn("two or three", request[0]["content"])
         self.assertIn("at least 10 messages", request[0]["content"])
+        self.assertEqual(
+            request[0]["content"],
+            "You recover the source conversations in an interleaved message thread.\n"
+            "The input contains two or three independent two-person conversations. "
+            "Each source conversation contains at least 10 messages. Within each "
+            "source conversation, speakers alternate between Person_A and Person_B, "
+            "and source message order is preserved in the interleaved sequence.\n"
+            "Assign every input message to exactly one source conversation. Use "
+            "semantic continuity, question-answer relations, topic, references, and "
+            "speaker-turn constraints. Infer the number of conversations.\n"
+            'Return only a JSON object with this shape: {"conversations":['
+            '{"conversation_id":"conversation_0","message_indices":[0,2]}]}.\n'
+            "Use zero-based input indices. Each conversation_id must be unique. "
+            "Every input index must occur exactly once across all conversations. "
+            "List indices in ascending order. Do not include message text or "
+            "explanations in the response.",
+        )
         self.assertNotIn("source_conversation_id", request[1]["content"])
         self.assertNotIn("must-not-be-sent", request[1]["content"])
 
@@ -360,6 +445,13 @@ class TransformerTests(unittest.TestCase):
         self.assertEqual(retry[2]["role"], "assistant")
         self.assertEqual(retry[3]["role"], "user")
         self.assertIn("Missing zero-based indices: [1]", retry[3]["content"])
+        self.assertEqual(
+            retry[3]["content"],
+            "The previous response was invalid. Missing zero-based indices: [1]. "
+            "Duplicate indices: []. Reconsider the complete thread and return a "
+            "corrected complete JSON partition. Check that every index from 0 "
+            "through 1 occurs exactly once.",
+        )
 
     def test_second_invalid_partition_fails(self) -> None:
         client = FakeChatClient(

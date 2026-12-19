@@ -15,11 +15,19 @@ llm:
   request_timeout_seconds: 120.0
   max_http_attempts: 3
   max_correction_attempts: 3
-  api_key_env: CAILA_API_KEY
+  api_key_env: LLM_API_KEY
   api_key_file: ~/.config/env/common.sh
   min_conversations: 2
   max_conversations: 3
   min_messages_per_conversation: 10
+  system_prompt_template: |-
+    You recover the source conversations in an interleaved message thread.
+    The input contains $conversation_range independent two-person conversations. Each source conversation contains at least $min_messages_per_conversation messages. Within each source conversation, speakers alternate between $speakers, and source message order is preserved in the interleaved sequence.
+    Assign every input message to exactly one source conversation. Use semantic continuity, question-answer relations, topic, references, and speaker-turn constraints. Infer the number of conversations.
+    Return only a JSON object with this shape: {"conversations":[{"conversation_id":"conversation_0","message_indices":[0,2]}]}.
+    Use zero-based input indices. Each conversation_id must be unique. Every input index must occur exactly once across all conversations. List indices in ascending order. Do not include message text or explanations in the response.
+  correction_feedback_template: |-
+    The previous response was invalid. Missing zero-based indices: $missing_indices. Duplicate indices: $duplicate_indices. Reconsider the complete thread and return a corrected complete JSON partition. Check that every index from 0 through $last_message_index occurs exactly once.
 
 logging:
   level: INFO
