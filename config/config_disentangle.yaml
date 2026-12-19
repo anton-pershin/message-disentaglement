@@ -2,5 +2,23 @@
 input_jsonl: null
 output_json: null
 
+# The default method uses external inference. Use method=baseline for diagnostics.
+method: llm
+
+llm:
+  base_url: https://caila.io/api/openai/v1
+  model: gpt-6-luna
+  reasoning_effort: low
+  temperature: 0.0
+  max_completion_tokens: 8000
+  max_concurrent_requests: 32
+  request_timeout_seconds: 120.0
+  max_http_attempts: 3
+  api_key_env: CAILA_API_KEY
+  api_key_file: ~/.config/env/common.sh
+  min_conversations: 2
+  max_conversations: 3
+  min_messages_per_conversation: 10
+
 logging:
   level: INFO

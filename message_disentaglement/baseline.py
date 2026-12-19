@@ -50,18 +50,27 @@ def load_threads(input_jsonl: str | Path) -> Iterator[Thread]:
         ) from error
 
 
-def assign_conversation(thread: Thread) -> Prediction:
-    """Assign every thread message to the baseline conversation."""
+def build_prediction(thread: Thread, conversation_ids: list[str]) -> Prediction:
+    """Build a prediction from one conversation label per input message."""
+    if len(conversation_ids) != len(thread["messages"]):
+        raise ValueError("Conversation label count must match the message count")
     return {
         "messages": [
             {
                 "text": message["text"],
                 "person_id": message["person_id"],
-                "predicted_conversation_id": "conversation_0",
+                "predicted_conversation_id": conversation_id,
             }
-            for message in thread["messages"]
+            for message, conversation_id in zip(
+                thread["messages"], conversation_ids, strict=True
+            )
         ]
     }
+
+
+def assign_conversation(thread: Thread) -> Prediction:
+    """Assign every thread message to the baseline conversation."""
+    return build_prediction(thread, ["conversation_0"] * len(thread["messages"]))
 
 
 def write_predictions(

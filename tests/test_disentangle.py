@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ class DisentangleCliTests(unittest.TestCase):
 
     def run_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["/usr/bin/python3", str(ENTRY_POINT), *arguments],
+            [sys.executable, str(ENTRY_POINT), *arguments],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -34,7 +35,9 @@ class DisentangleCliTests(unittest.TestCase):
             )
 
             result = self.run_cli(
-                f"input_jsonl={input_path}", f"output_json={output_path}"
+                f"input_jsonl={input_path}",
+                f"output_json={output_path}",
+                "method=baseline",
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -79,7 +82,9 @@ class DisentangleCliTests(unittest.TestCase):
             )
 
             result = self.run_cli(
-                f"input_jsonl={input_path}", f"output_json={output_path}"
+                f"input_jsonl={input_path}",
+                f"output_json={output_path}",
+                "method=baseline",
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -115,7 +120,9 @@ class DisentangleCliTests(unittest.TestCase):
             )
 
             result = self.run_cli(
-                f"input_jsonl={input_path}", f"output_json={output_path}"
+                f"input_jsonl={input_path}",
+                f"output_json={output_path}",
+                "method=baseline",
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -155,7 +162,9 @@ class DisentangleCliTests(unittest.TestCase):
             )
 
             result = self.run_cli(
-                f"input_jsonl={input_path}", f"output_json={output_path}"
+                f"input_jsonl={input_path}",
+                f"output_json={output_path}",
+                "method=baseline",
             )
 
             self.assertNotEqual(result.returncode, 0)
@@ -177,7 +186,9 @@ class DisentangleCliTests(unittest.TestCase):
                 with self.subTest(name=name):
                     output_path = directory / f"{name}-predictions.jsonl"
                     result = self.run_cli(
-                        f"input_jsonl={input_path}", f"output_json={output_path}"
+                        f"input_jsonl={input_path}",
+                        f"output_json={output_path}",
+                        "method=baseline",
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
@@ -218,7 +229,11 @@ class DisentangleCliTests(unittest.TestCase):
                 '{"messages": [{"text": "世界", "person_id": "person_1"}]}\n',
                 encoding="utf-8",
             )
-            arguments = (f"input_jsonl={input_path}", f"output_json={output_path}")
+            arguments = (
+                f"input_jsonl={input_path}",
+                f"output_json={output_path}",
+                "method=baseline",
+            )
 
             first_result = self.run_cli(*arguments)
             self.assertEqual(first_result.returncode, 0, first_result.stderr)
