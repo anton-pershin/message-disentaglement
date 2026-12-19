@@ -14,6 +14,7 @@ llm:
   max_concurrent_requests: 32
   request_timeout_seconds: 120.0
   max_http_attempts: 3
+  max_correction_attempts: 3
   api_key_env: CAILA_API_KEY
   api_key_file: ~/.config/env/common.sh
   min_conversations: 2

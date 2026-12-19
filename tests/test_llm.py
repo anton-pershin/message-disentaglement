@@ -132,6 +132,7 @@ class SettingsTests(unittest.TestCase):
             {
                 "llm.model": "other-model",
                 "llm.max_concurrent_requests": "4",
+                "llm.max_correction_attempts": "2",
                 "llm.request_timeout_seconds": "12.5",
                 "llm.min_conversations": "1",
                 "llm.max_conversations": "5",
@@ -139,6 +140,7 @@ class SettingsTests(unittest.TestCase):
         )
         self.assertEqual(settings.model, "other-model")
         self.assertEqual(settings.max_concurrent_requests, 4)
+        self.assertEqual(settings.max_correction_attempts, 2)
         self.assertEqual(settings.request_timeout_seconds, 12.5)
         self.assertEqual(settings.min_conversations, 1)
         self.assertEqual(settings.max_conversations, 5)
@@ -148,6 +150,7 @@ class SettingsTests(unittest.TestCase):
             {"llm.unknown": "value"},
             {"llm.max_concurrent_requests": "0"},
             {"llm.max_http_attempts": "4"},
+            {"llm.max_correction_attempts": "4"},
             {"llm.request_timeout_seconds": "0"},
             {"llm.min_conversations": "3", "llm.max_conversations": "2"},
             {"llm.max_completion_tokens": "not-an-integer"},
@@ -362,10 +365,34 @@ class TransformerTests(unittest.TestCase):
         client = FakeChatClient(
             [partition([("conversation_0", [0])]), "{still-invalid"]
         )
-        transformer = LLMTransformer(client, LLMSettings())
-        with self.assertRaisesRegex(PartitionError, "after correction retry"):
+        transformer = LLMTransformer(client, LLMSettings(max_correction_attempts=1))
+        with self.assertRaisesRegex(PartitionError, "after 1 correction attempt"):
             transformer.transform(make_thread(0, 2))
         self.assertEqual(len(client.calls), 2)
+
+    def test_multiple_correction_attempts_can_repair_partition(self) -> None:
+        client = FakeChatClient(
+            [
+                partition([("conversation_0", [0])]),
+                partition([("conversation_0", [0])]),
+                partition([("conversation_0", [0])]),
+                partition([("conversation_0", [0, 1])]),
+            ]
+        )
+        transformer = LLMTransformer(client, LLMSettings())
+        prediction = transformer.transform(make_thread(0, 2))
+        self.assertEqual(len(prediction["messages"]), 2)
+        self.assertEqual(len(client.calls), 4)
+        self.assertEqual([len(call) for call in client.calls], [2, 4, 6, 8])
+
+    def test_default_correction_bound_is_enforced(self) -> None:
+        client = FakeChatClient(
+            [partition([("conversation_0", [0])]) for _ in range(4)]
+        )
+        transformer = LLMTransformer(client, LLMSettings())
+        with self.assertRaisesRegex(PartitionError, "after 3 correction attempts"):
+            transformer.transform(make_thread(0, 2))
+        self.assertEqual(len(client.calls), 4)
 
     def test_concurrent_requests_preserve_thread_order(self) -> None:
         client = ConcurrentChatClient()
@@ -424,6 +451,33 @@ class DefaultCliTests(unittest.TestCase):
                 prediction["messages"][1]["predicted_conversation_id"],
                 "conversation_0",
             )
+
+    def test_invalid_llm_output_leaves_no_prediction_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            input_path = directory / "input.jsonl"
+            output_path = directory / "predictions.jsonl"
+            input_path.write_text(
+                json.dumps(make_thread(0, 2)) + "\n", encoding="utf-8"
+            )
+            with (
+                mock.patch(
+                    "disentangle.CredentialResolver.resolve", return_value="test-key"
+                ),
+                mock.patch(
+                    "disentangle.OpenAICompatibleClient.complete",
+                    return_value=partition([("conversation_0", [0])]),
+                ),
+            ):
+                status = main(
+                    [
+                        f"input_jsonl={input_path}",
+                        f"output_json={output_path}",
+                        "llm.max_correction_attempts=0",
+                    ]
+                )
+            self.assertEqual(status, 1)
+            self.assertFalse(output_path.exists())
 
     def test_unknown_method_and_invalid_llm_settings_leave_no_output(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

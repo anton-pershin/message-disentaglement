@@ -48,6 +48,8 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 | C6 | C5 prompt plus the configurable minimum of 10 messages per source conversation | Same as C3 | Same as C5 | C5 |
 | C7 | Same prompt as C6 | Seeded 300-thread sample disjoint from C2–C6; local scoring only | Same as C5 | C6 |
 | C8 | Spec 03 implementation candidate in the pre-push workspace | First 30 label-free threads retained in C1; local scoring only | Actual CLI, `httpx`, `gpt-6-luna`, low reasoning, 32 concurrent API requests | C1 and C6 |
+| C9 | Spec 03 implementation, commit `1832ead7...` | Official partial validation, first 100 threads, run `20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30` | Validator-managed isolated venv and exact pushed commit | C8 |
+| C10 | Same implementation as C9 | Official full validation, all 1,417 threads, run `20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700` | Same as C9; one correction retry | C9 |
 
 ## Current understanding
 
@@ -64,6 +66,8 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 - Repeated requests with temperature 0 produced different partitions. The API must be treated as non-deterministic.
 - The API and `gpt-6-luna` are available through the supplied CAILA endpoint. A models request also succeeded with the validator's minimal environment, with the key read from the user credential file and without inherited proxy variables.
 - The implemented CLI candidate completed the 30-thread prefix with VM8 `0.9493795832` and VM9 `0.7333333333`. All input text and person IDs remained aligned.
+- Official partial validation on 100 threads accepted every project criterion, with VM8 `0.9499395277` and VM9 `0.71`.
+- The first official full run did not produce predictions. One thread remained incomplete after one correction retry, so quality metrics could not be computed. One correction attempt is not reliable enough for the full population.
 - The user credential file remains resolvable when `HOME` is absent because Python resolves the system home directory. No credential value was recorded in the evidence.
 
 ### Tentative or unresolved
@@ -71,7 +75,7 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 - The 400-thread diagnostic result does not prove that the full 1,417-thread run will pass. Full validation is still required.
 - Adding the 10-message constraint coincided with an exact-rate increase from `0.71` to `0.76` on the repeated 100-thread sample. API variation prevents a firm causal conclusion from that comparison alone.
 - A limit of 32 concurrent API requests is the best tested setting, but full-population throughput and provider rate limits can differ from the samples.
-- One correction retry was sufficient in the experiments. The implementation still needs a bounded policy for repeated invalid output, API errors, rate limits, and timeouts.
+- One correction retry was sufficient in the 400-thread diagnostic experiments, but not in the first 1,417-thread full run. The implementation needs a bounded policy for repeated invalid output, API errors, rate limits, and timeouts.
 - Reading the key from the user file works in the current environment. The implementation must keep this mechanism configurable and must not expose the key.
 - The best repair strategy is unresolved. The first correction-retry probe made output valid but had per-thread F1 `0.7492`. A fresh retry or a constrained repair may be better for some failures.
 
@@ -90,11 +94,13 @@ The numerical evidence is in [the experiment summary](evidence/improve-disentang
 | E9 | Does the candidate generalize to 300 disjoint threads? | C7 | First-pass valid output: 286 of 300. After retry: 300 of 300. VM8 was `0.9656490077`; VM9 was `0.7766666667`. Estimated full-population API time was 233 seconds. [Summary](evidence/improve-disentanglement-quality-summary.json) | Select this candidate for an implementation spec after approval. Do not claim acceptance yet. |
 | E10 | Can the solution reach the API under validator environment restrictions? | Local environment check | The credential file was resolvable without `HOME`. A models request succeeded with only the minimal environment. [Summary](evidence/improve-disentanglement-quality-summary.json) | Use a configurable credential-file mechanism and explicit failure handling. Test the real validator path after implementation. |
 | E11 | Does the implemented CLI reproduce the diagnostic quality? | C8 | The actual CLI produced valid output for all 30 threads. VM6 was `0.9502530283`, VM7 `0.9514448388`, VM8 `0.9493795832`, and VM9 `0.7333333333`. [Summary](evidence/improve-disentanglement-quality-summary.json) | Commit the candidate and test an exact pushed revision through the validation service. |
+| E12 | Does the exact pushed revision pass validator-managed partial execution? | C9 | Run `20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30` accepted AC1–AC6. VM8 was `0.9499395277` and VM9 `0.71`. Run directory: `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T083021868748Z_4cabb50f97974150b4a2a8f1d9531c30`. | Proceed to full validation on the same commit. |
+| E13 | Does the same revision complete full validation? | C10 | Run `20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700` completed with invalid AC1, AC2, AC4, and AC5. One thread omitted index 5 after the only correction retry, so no prediction file was written. AC6 remained accepted. Run directory: `/home/tony/reps/github/anton-pershin/message-disentaglement-validation/runs/20261219T083133705786Z_35b1fed23a4c40c99da96c6b87846700`. | Retain the negative result. Increase the default to three bounded correction attempts and include thread indices in execution errors. |
 
 ## Next candidates
 
 - [x] Create [03 LLM disentanglement](../specs/03-llm-disentanglement-general-spec.md) for a configurable external-LLM disentanglement transformer.
-- [x] Implement the approved candidate with `gpt-6-luna`, low reasoning, a maximum of 32 concurrent API requests, one bounded correction retry, and configurable constraints for two or three conversations and at least 10 messages per conversation.
+- [x] Implement the approved candidate with `gpt-6-luna`, low reasoning, a maximum of 32 concurrent API requests, bounded correction retries (default three after E13), and configurable constraints for two or three conversations and at least 10 messages per conversation.
 - [ ] Require strict response validation: unique conversation IDs, valid zero-based indices, and exactly one assignment for every input message. Never fill missing assignments silently.
 - [ ] Preserve prediction order and alignment. On final failure, return a non-zero status and remove incomplete output.
 - [ ] Add tests with a mock API for valid output, malformed JSON, missing and duplicate indices, retry behavior, rate limits, timeouts, unavailable service, credential failure, and incomplete output cleanup.

@@ -56,6 +56,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes
     max_concurrent_requests: int = 32
     request_timeout_seconds: float = 120.0
     max_http_attempts: int = 3
+    max_correction_attempts: int = 3
     api_key_env: str = "CAILA_API_KEY"
     api_key_file: str = "~/.config/env/common.sh"
     min_conversations: int = 2
@@ -75,6 +76,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes
             "max_concurrent_requests": _parse_integer,
             "request_timeout_seconds": _parse_float,
             "max_http_attempts": _parse_integer,
+            "max_correction_attempts": _parse_integer,
             "min_conversations": _parse_integer,
             "max_conversations": _parse_integer,
             "min_messages_per_conversation": _parse_integer,
@@ -115,6 +117,8 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes
             raise ValueError("llm.max_concurrent_requests must be at least 1")
         if not 1 <= self.max_http_attempts <= 3:
             raise ValueError("llm.max_http_attempts must be between 1 and 3")
+        if not 0 <= self.max_correction_attempts <= 3:
+            raise ValueError("llm.max_correction_attempts must be between 0 and 3")
         if not 0 < self.request_timeout_seconds <= 600:
             raise ValueError(
                 "llm.request_timeout_seconds must be greater than 0 and at most 600"
@@ -282,12 +286,22 @@ class LLMTransformer:
             max_workers=self._settings.max_concurrent_requests
         )
         try:
-            return list(executor.map(self.transform, threads))
+            return list(executor.map(self._transform_indexed, enumerate(threads)))
         finally:
             executor.shutdown(wait=True, cancel_futures=True)
 
+    def _transform_indexed(self, indexed_thread: tuple[int, Thread]) -> Prediction:
+        """Add the stable input position to expected transformation errors."""
+        index, thread = indexed_thread
+        try:
+            return self.transform(thread)
+        except ExternalAPIError as error:
+            raise ExternalAPIError(f"Thread {index}: {error}") from error
+        except PartitionError as error:
+            raise PartitionError(f"Thread {index}: {error}") from error
+
     def transform(self, thread: Thread) -> Prediction:
-        """Return one complete prediction, using at most one correction retry."""
+        """Return one complete prediction with bounded correction attempts."""
         messages = thread["messages"]
         prompt = self._system_prompt(messages)
         serialized = json.dumps(
@@ -307,24 +321,30 @@ class LLMTransformer:
             {"role": "system", "content": prompt},
             {"role": "user", "content": serialized},
         ]
-        content = self._client.complete(conversation)
-        try:
-            labels = parse_partition(content, len(messages))
-        except PartitionError:
-            feedback = self._correction_feedback(content, len(messages))
-            retry_conversation = [
-                *conversation,
-                {"role": "assistant", "content": content},
-                {"role": "user", "content": feedback},
-            ]
-            content = self._client.complete(retry_conversation)
+        content = self._client.complete(list(conversation))
+        last_error: PartitionError | None = None
+        for correction_attempt in range(self._settings.max_correction_attempts + 1):
+            if correction_attempt:
+                feedback = self._correction_feedback(content, len(messages))
+                conversation.extend(
+                    [
+                        {"role": "assistant", "content": content},
+                        {"role": "user", "content": feedback},
+                    ]
+                )
+                content = self._client.complete(list(conversation))
             try:
                 labels = parse_partition(content, len(messages))
             except PartitionError as error:
-                raise PartitionError(
-                    f"Invalid LLM partition after correction retry: {error}"
-                ) from error
-        return build_prediction(thread, labels)
+                last_error = error
+            else:
+                return build_prediction(thread, labels)
+        attempt_limit = self._settings.max_correction_attempts
+        attempt_noun = "attempt" if attempt_limit == 1 else "attempts"
+        raise PartitionError(
+            f"Invalid LLM partition after {attempt_limit} correction {attempt_noun}: "
+            f"{last_error}"
+        ) from last_error
 
     def _system_prompt(self, messages: list[dict[str, Any]]) -> str:
         minimum = self._settings.min_conversations

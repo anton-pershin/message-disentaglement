@@ -40,7 +40,7 @@ python disentangle.py \
 
 `OPENAI_BASE_URL` overrides the configured base URL. Additional overrides, including `+key=value`, are accepted for validator compatibility. Defaults are recorded in `config/config_disentangle.yaml`.
 
-The model must return every zero-based input index exactly once. One correction request is allowed when the first response has an invalid partition. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
+The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
 
 ## Baseline usage
 
