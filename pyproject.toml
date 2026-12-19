@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "message-disentaglement"
 version = "0.1.0"
-description = "Deterministic baseline for message disentanglement"
+description = "External-LLM and baseline message disentanglement"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["httpx==0.28.1"]
 
 [tool.setuptools.packages.find]
 include = ["message_disentaglement*"]
