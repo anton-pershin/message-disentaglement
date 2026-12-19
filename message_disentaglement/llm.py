@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields
+from math import isfinite
 from pathlib import Path
 from string import Template
 from typing import Any, Callable, Mapping, Protocol
@@ -46,6 +47,21 @@ def _parse_float(name: str, value: str) -> float:
         raise ValueError(f"{name} must be numeric, got {value!r}") from error
 
 
+def _validate_template(name: str, template: str, allowed: set[str]) -> None:
+    """Reject invalid syntax and unsupported placeholders on Python 3.10+."""
+    parsed = Template(template)
+    for match in parsed.pattern.finditer(template):
+        if match.group("invalid") is not None:
+            raise ValueError(
+                f"Invalid placeholder syntax in llm.{name}: {match.group(0)!r}"
+            )
+        placeholder = match.group("named") or match.group("braced")
+        if placeholder is not None and placeholder not in allowed:
+            raise ValueError(
+                f"llm.{name} contains unsupported placeholder {placeholder!r}"
+            )
+
+
 @dataclass(frozen=True, init=False)
 class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-arguments
     """Hold and validate external-LLM configuration from the shared YAML file."""
@@ -67,6 +83,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
     system_prompt_template: str
     correction_feedback_template: str
 
+    # pylint: disable=unused-argument
     # pylint: disable-next=too-many-locals,too-many-positional-arguments
     def __init__(
         self,
@@ -87,24 +104,8 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         system_prompt_template: str | None = None,
         correction_feedback_template: str | None = None,
     ) -> None:
-        provided = {
-            "base_url": base_url,
-            "model": model,
-            "reasoning_effort": reasoning_effort,
-            "temperature": temperature,
-            "max_completion_tokens": max_completion_tokens,
-            "max_concurrent_requests": max_concurrent_requests,
-            "request_timeout_seconds": request_timeout_seconds,
-            "max_http_attempts": max_http_attempts,
-            "max_correction_attempts": max_correction_attempts,
-            "api_key_env": api_key_env,
-            "api_key_file": api_key_file,
-            "min_conversations": min_conversations,
-            "max_conversations": max_conversations,
-            "min_messages_per_conversation": min_messages_per_conversation,
-            "system_prompt_template": system_prompt_template,
-            "correction_feedback_template": correction_feedback_template,
-        }
+        arguments = locals()
+        provided = {item.name: arguments[item.name] for item in fields(self)}
         defaults = self._default_values()
         names = {item.name for item in fields(self)}
         unknown = sorted(set(defaults) - names)
@@ -120,6 +121,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
             object.__setattr__(self, item.name, value)
         self.validate()
 
+    # pylint: enable=unused-argument
     @staticmethod
     def _default_values() -> dict[str, Any]:
         configuration = load_configuration()
@@ -210,6 +212,18 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
             value = getattr(self, name)
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 raise ValueError(f"llm.{name} must be numeric")
+            if not isfinite(value):
+                raise ValueError(f"llm.{name} must be finite")
+        _validate_template(
+            "system_prompt_template",
+            self.system_prompt_template,
+            {"conversation_range", "min_messages_per_conversation", "speakers"},
+        )
+        _validate_template(
+            "correction_feedback_template",
+            self.correction_feedback_template,
+            {"missing_indices", "duplicate_indices", "last_message_index"},
+        )
         if self.max_concurrent_requests < 1:
             raise ValueError("llm.max_concurrent_requests must be at least 1")
         if not 1 <= self.max_http_attempts <= 3:

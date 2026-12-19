@@ -1,11 +1,13 @@
 """Tests for YAML configuration and programmatic library use."""
 
 import importlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
@@ -111,6 +113,33 @@ class ConfigurationTests(unittest.TestCase):
             path.write_text("- not-a-root-mapping\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must contain a mapping"):
                 load_configuration(config_path=path)
+
+    def test_main_rejects_missing_and_empty_required_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            input_path = directory / "input.jsonl"
+            output_path = directory / "predictions.jsonl"
+            cases = {
+                "missing input": ([f"output_json={output_path}"], "input_jsonl"),
+                "missing output": ([f"input_jsonl={input_path}"], "output_json"),
+                "empty input": (
+                    ["input_jsonl=", f"output_json={output_path}"],
+                    "input_jsonl",
+                ),
+                "empty output": (
+                    [f"input_jsonl={input_path}", "output_json="],
+                    "output_json",
+                ),
+            }
+            for name, (arguments, expected_key) in cases.items():
+                with self.subTest(name=name):
+                    stderr = io.StringIO()
+                    with redirect_stderr(stderr):
+                        status = main(arguments)
+                    self.assertEqual(status, 1)
+                    self.assertIn(expected_key, stderr.getvalue())
+                    self.assertIn("Missing or empty", stderr.getvalue())
+                    self.assertFalse(output_path.exists())
 
     def test_package_import_does_not_load_configuration(self) -> None:
         with mock.patch(
@@ -236,17 +265,40 @@ class ProgrammaticUseTests(unittest.TestCase):
             "conversation_0",
         )
 
-    def test_invalid_template_placeholder_is_descriptive(self) -> None:
-        settings = LLMSettings(system_prompt_template="Invalid $unsupported")
-        client = FakeChatClient([])
-        with mock.patch(
-            "message_disentaglement.api.OpenAICompatibleClient", return_value=client
-        ):
-            with self.assertRaisesRegex(ValueError, "system_prompt_template"):
-                message_disentaglement.disentangle_threads(
-                    [make_thread()], settings, api_key="explicit-test-key"
-                )
-        self.assertEqual(client.calls, [])
+    def test_invalid_template_placeholder_is_descriptive_before_execution(self) -> None:
+        for key in ("system_prompt_template", "correction_feedback_template"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, f"{key}.*unsupported"):
+                    settings = LLMSettings(**{key: "Invalid $unsupported"})
+                    message_disentaglement.disentangle_threads(
+                        [], settings, api_key="explicit-test-key"
+                    )
+
+    def test_malformed_in_memory_threads_fail_before_credentials_or_http(self) -> None:
+        invalid_threads = {
+            "missing messages": {},
+            "empty messages": {"messages": []},
+            "message is not an object": {"messages": ["invalid"]},
+            "non-string text": {"messages": [{"text": 123, "person_id": "Person_A"}]},
+            "non-string person ID": {"messages": [{"text": "Text", "person_id": 123}]},
+        }
+        settings = LLMSettings()
+        for name, invalid_thread in invalid_threads.items():
+            with self.subTest(name=name):
+                with (
+                    mock.patch(
+                        "message_disentaglement.api.CredentialResolver"
+                    ) as resolver,
+                    mock.patch(
+                        "message_disentaglement.api.OpenAICompatibleClient"
+                    ) as client_type,
+                ):
+                    with self.assertRaisesRegex(ValueError, "Thread 1"):
+                        message_disentaglement.disentangle_threads(
+                            [make_thread(), invalid_thread], settings
+                        )
+                resolver.assert_not_called()
+                client_type.assert_not_called()
 
     def test_loaded_settings_and_resolver_key_with_thread_iterable(self) -> None:
         values = deepcopy(load_configuration())

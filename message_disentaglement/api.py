@@ -2,7 +2,7 @@
 
 from typing import Iterable, Mapping
 
-from message_disentaglement.baseline import Prediction, Thread
+from message_disentaglement.baseline import Prediction, Thread, validate_thread
 from message_disentaglement.llm import (
     CredentialResolver,
     LLMSettings,
@@ -19,6 +19,10 @@ def disentangle_threads(
     environment: Mapping[str, str] | None = None,
 ) -> list[Prediction]:
     """Disentangle label-free threads without using the command-line entry point."""
+    thread_list = [
+        validate_thread(thread, f"Thread {index}")
+        for index, thread in enumerate(threads)
+    ]
     resolved_settings = LLMSettings() if settings is None else settings
     resolved_api_key = api_key
     if resolved_api_key is None:
@@ -27,4 +31,4 @@ def disentangle_threads(
         resolved_settings, resolved_api_key, environment=environment
     )
     transformer = LLMTransformer(client, resolved_settings)
-    return transformer.transform_many(list(threads))
+    return transformer.transform_many(thread_list)

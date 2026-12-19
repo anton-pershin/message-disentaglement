@@ -9,8 +9,8 @@ Thread = dict[str, Any]
 Prediction = dict[str, list[dict[str, str]]]
 
 
-def _validate_thread(thread: Any, input_path: Path, line_number: int) -> Thread:
-    location = f"{input_path}: line {line_number}"
+def validate_thread(thread: Any, location: str) -> Thread:
+    """Validate one label-free thread and include its source in any error."""
     if not isinstance(thread, dict):
         raise ValueError(f"{location}: thread must be a JSON object")
     messages = thread.get("messages")
@@ -43,7 +43,7 @@ def load_threads(input_jsonl: str | Path) -> Iterator[Thread]:
                         f"{input_path}: line {line_number}: "
                         f"malformed JSON: {error.msg}"
                     ) from error
-                yield _validate_thread(thread, input_path, line_number)
+                yield validate_thread(thread, f"{input_path}: line {line_number}")
     except OSError as error:
         raise ValueError(
             f"Unable to read input {input_path}: {error.strerror or error}"

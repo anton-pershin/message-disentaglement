@@ -154,10 +154,32 @@ class SettingsTests(unittest.TestCase):
             {"llm.request_timeout_seconds": "0"},
             {"llm.min_conversations": "3", "llm.max_conversations": "2"},
             {"llm.max_completion_tokens": "not-an-integer"},
+            {"llm.temperature": "nan"},
+            {"llm.temperature": "inf"},
         )
         for overrides in cases:
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 LLMSettings.from_overrides(overrides)
+
+    def test_non_finite_temperature_is_rejected(self) -> None:
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "temperature must be finite"),
+            ):
+                LLMSettings(temperature=value)
+
+    def test_invalid_template_syntax_is_rejected(self) -> None:
+        for key in ("system_prompt_template", "correction_feedback_template"):
+            for template in ("Invalid $", "Invalid ${unterminated"):
+                with (
+                    self.subTest(key=key, template=template),
+                    self.assertRaisesRegex(ValueError, key),
+                ):
+                    LLMSettings(**{key: template})
+
+        settings = LLMSettings(system_prompt_template="Cost $$5 for $speakers")
+        self.assertEqual(settings.system_prompt_template, "Cost $$5 for $speakers")
 
 
 class CredentialResolverTests(unittest.TestCase):
@@ -438,6 +460,63 @@ class TransformerTests(unittest.TestCase):
         self.assertNotIn("source_conversation_id", request[1]["content"])
         self.assertNotIn("must-not-be-sent", request[1]["content"])
 
+    def test_default_prompt_range_and_speaker_fallback_branches(self) -> None:
+        one_speaker = make_thread(0, 2)
+        for message in one_speaker["messages"]:
+            message["person_id"] = "Person_A"
+        three_speakers = make_thread(0, 3)
+        for index, person_id in enumerate(("Person_A", "Person_B", "Person_C")):
+            three_speakers["messages"][index]["person_id"] = person_id
+        fallback_speakers = "the person_id values in each source conversation"
+        cases = (
+            (
+                "exactly",
+                LLMSettings(min_conversations=2, max_conversations=2),
+                make_thread(0, 2),
+                "exactly 2",
+                "Person_A and Person_B",
+                10,
+            ),
+            (
+                "between",
+                LLMSettings(
+                    min_conversations=1,
+                    max_conversations=4,
+                    min_messages_per_conversation=7,
+                ),
+                make_thread(0, 2),
+                "between 1 and 4",
+                "Person_A and Person_B",
+                7,
+            ),
+            (
+                "one speaker",
+                LLMSettings(),
+                one_speaker,
+                "two or three",
+                fallback_speakers,
+                10,
+            ),
+            (
+                "three speakers",
+                LLMSettings(),
+                three_speakers,
+                "two or three",
+                fallback_speakers,
+                10,
+            ),
+        )
+        for name, settings, thread, range_text, speaker_text, minimum in cases:
+            with self.subTest(name=name):
+                indices = list(range(len(thread["messages"])))
+                client = FakeChatClient([partition([("conversation_0", indices)])])
+                transformer = LLMTransformer(client, settings)
+                transformer.transform(thread)
+                prompt = client.calls[0][0]["content"]
+                self.assertIn(range_text, prompt)
+                self.assertIn(speaker_text, prompt)
+                self.assertIn(f"at least {minimum} messages", prompt)
+
     def test_correction_retry_repairs_missing_index(self) -> None:
         client = FakeChatClient(
             [
@@ -460,6 +539,20 @@ class TransformerTests(unittest.TestCase):
             "corrected complete JSON partition. Check that every index from 0 "
             "through 1 occurs exactly once.",
         )
+
+    def test_default_correction_prompt_reports_duplicate_indices(self) -> None:
+        client = FakeChatClient(
+            [
+                partition([("conversation_0", [0, 0])]),
+                partition([("conversation_0", [0, 1])]),
+            ]
+        )
+        transformer = LLMTransformer(client, LLMSettings())
+        transformer.transform(make_thread(0, 2))
+        feedback = client.calls[1][3]["content"]
+        self.assertIn("Missing zero-based indices: [1]", feedback)
+        self.assertIn("Duplicate indices: [0]", feedback)
+        self.assertIn("every index from 0 through 1 occurs exactly once", feedback)
 
     def test_second_invalid_partition_fails(self) -> None:
         client = FakeChatClient(

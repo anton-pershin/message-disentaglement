@@ -42,7 +42,7 @@ The CLI loads `config/config_disentangle.yaml` before applying overrides. This f
 
 `LLM_BASE_URL` overrides `OPENAI_BASE_URL`, which overrides configured `llm.base_url`. The two environment variables are optional. When both are absent, the configured base URL is used.
 
-The system template supports `$conversation_range`, `$min_messages_per_conversation`, and `$speakers`. The correction template supports `$missing_indices`, `$duplicate_indices`, and `$last_message_index`. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code.
+The system template supports `$conversation_range`, `$min_messages_per_conversation`, and `$speakers`. The correction template supports `$missing_indices`, `$duplicate_indices`, and `$last_message_index`. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code. Settings validate template syntax and allowed placeholder names when constructed.
 
 The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
 
@@ -65,7 +65,7 @@ threads = [
 predictions = disentangle_threads(threads, settings)
 ```
 
-The function uses the configured credential resolver by default. Pass `api_key=<consumer-provided-key>` to supply credentials explicitly. It returns predictions in input order and does not invoke the CLI or spawn a subprocess.
+The function uses the configured credential resolver by default. Pass `api_key=<consumer-provided-key>` to supply credentials explicitly. It returns predictions in input order and does not invoke the CLI or spawn a subprocess. All threads are materialized and validated with the JSONL thread validator before credential resolution or external calls. Malformed in-memory input raises a descriptive `ValueError` without inference requests.
 
 Consumers can also construct settings with selected values; omitted values come from the same YAML defaults:
 
