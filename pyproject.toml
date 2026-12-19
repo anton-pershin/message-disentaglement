@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "External-LLM and baseline message disentanglement"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["httpx==0.28.1"]
+dependencies = ["httpx==0.28.1", "PyYAML==6.0.2"]
 
 [tool.setuptools.packages.find]
 include = ["message_disentaglement*"]
