@@ -109,6 +109,205 @@
         <p class="demo-status" id="demo-status" aria-live="polite">Press “Run example” to animate a valid partition. This example is illustrative; validation metrics below come from the recorded full run.</p>
       </article>
 
+      <article class="prompt-card" id="prompt" aria-labelledby="prompt-title">
+        <div class="prompt-head">
+          <div><span class="overline">Complete prompt sample · accepted run / thread 0</span><h3 id="prompt-title">The full initial messages sent to the LLM.</h3></div>
+          <span class="prompt-count">2 messages · 33 inputs · no omissions</span>
+        </div>
+        <p class="prompt-intro">This sample uses the label-free input retained in the accepted full run. The system wording is exact. The user JSON is pretty-printed only for readability; its indices, person IDs, text, and message order are unchanged. No <code>source_conversation_id</code> or other ground-truth label is present.</p>
+        <div class="request-settings" aria-label="Request parameters">
+          <span><small>model</small><strong>gpt-6-luna</strong></span>
+          <span><small>reasoning_effort</small><strong>low</strong></span>
+          <span><small>temperature</small><strong>0</strong></span>
+          <span><small>response_format</small><strong>json_object</strong></span>
+          <span><small>max_completion_tokens</small><strong>8,000</strong></span>
+        </div>
+        <details class="prompt-details">
+          <summary><span>Show the complete system + user prompt</span><small>Expand full text</small></summary>
+          <div class="prompt-message">
+            <div class="prompt-message-label"><span class="role-badge system-role">SYSTEM</span><code>messages[0].content</code><small>Complete text</small></div>
+            <pre id="system-prompt">You recover the source conversations in an interleaved message thread.
+The input contains two or three independent two-person conversations. Each source conversation contains at least 10 messages. Within each source conversation, speakers alternate between Person_A and Person_B, and source message order is preserved in the interleaved sequence.
+Assign every input message to exactly one source conversation. Use semantic continuity, question-answer relations, topic, references, and speaker-turn constraints. Infer the number of conversations.
+Return only a JSON object with this shape: {"conversations":[{"conversation_id":"conversation_0","message_indices":[0,2]}]}.
+Use zero-based input indices. Each conversation_id must be unique. Every input index must occur exactly once across all conversations. List indices in ascending order. Do not include message text or explanations in the response.</pre>
+          </div>
+          <div class="prompt-message">
+            <div class="prompt-message-label"><span class="role-badge user-role">USER</span><code>messages[1].content</code><small>Parsed JSON shown with indentation</small></div>
+            <pre id="user-prompt">{
+  "messages": [
+    {
+      "index": 0,
+      "person_id": "Person_A",
+      "text": "Excuse me , Professor , I have a problem and need to leave class early . "
+    },
+    {
+      "index": 1,
+      "person_id": "Person_A",
+      "text": "Are you cold ? "
+    },
+    {
+      "index": 2,
+      "person_id": "Person_B",
+      "text": " Yes , a little . "
+    },
+    {
+      "index": 3,
+      "person_id": "Person_A",
+      "text": "Welcome to our university ’ s fifties anniversary , Sir . Please have a seat . "
+    },
+    {
+      "index": 4,
+      "person_id": "Person_B",
+      "text": " Why do you have to leave early ? "
+    },
+    {
+      "index": 5,
+      "person_id": "Person_A",
+      "text": " I am not feeling well . "
+    },
+    {
+      "index": 6,
+      "person_id": "Person_B",
+      "text": " Thank you . Wow , your school has so many honors . Congratulations ! "
+    },
+    {
+      "index": 7,
+      "person_id": "Person_A",
+      "text": " I wonder if we can change the temperature . "
+    },
+    {
+      "index": 8,
+      "person_id": "Person_B",
+      "text": " I tried before . There are no buttons on the air conditioning . "
+    },
+    {
+      "index": 9,
+      "person_id": "Person_B",
+      "text": " Could you make it up by attending my other section this week ? "
+    },
+    {
+      "index": 10,
+      "person_id": "Person_A",
+      "text": " Yes , it's all taken care of . "
+    },
+    {
+      "index": 11,
+      "person_id": "Person_A",
+      "text": " Thank you . "
+    },
+    {
+      "index": 12,
+      "person_id": "Person_B",
+      "text": " Are you leaving right away or can you stay for a few more minutes ? "
+    },
+    {
+      "index": 13,
+      "person_id": "Person_A",
+      "text": " There must be buttons . How do they turn it on and off ? "
+    },
+    {
+      "index": 14,
+      "person_id": "Person_A",
+      "text": " I can stay a few more minutes . "
+    },
+    {
+      "index": 15,
+      "person_id": "Person_B",
+      "text": " Excuse me . I wonder see Dean Mr . Lee first . I was wondering if could you tell me where his office is ? "
+    },
+    {
+      "index": 16,
+      "person_id": "Person_B",
+      "text": " I think it is centrally controlled . They control it at the main desk . "
+    },
+    {
+      "index": 17,
+      "person_id": "Person_A",
+      "text": " Well , they have it too cold in here . I want to be warmer . I won't be able to sleep . "
+    },
+    {
+      "index": 18,
+      "person_id": "Person_A",
+      "text": " Certainly . Mr . Lee ’ s office building at the south end of the campus , just beside the library . "
+    },
+    {
+      "index": 19,
+      "person_id": "Person_B",
+      "text": " I'm going downstairs for more drinking water . I will ask them . "
+    },
+    {
+      "index": 20,
+      "person_id": "Person_A",
+      "text": " What did they say about the air conditioning ? "
+    },
+    {
+      "index": 21,
+      "person_id": "Person_B",
+      "text": " They said it is centrally controlled.All the rooms are the same . They can't change it . "
+    },
+    {
+      "index": 22,
+      "person_id": "Person_A",
+      "text": " That's stupid . How can I sleep in this ? "
+    },
+    {
+      "index": 23,
+      "person_id": "Person_B",
+      "text": " Excuse me ? "
+    },
+    {
+      "index": 24,
+      "person_id": "Person_B",
+      "text": " OK , but please make sure that you get all of your make-up work completed . "
+    },
+    {
+      "index": 25,
+      "person_id": "Person_B",
+      "text": " You can wear more clothes . "
+    },
+    {
+      "index": 26,
+      "person_id": "Person_A",
+      "text": " Let me show you the way . Please follow me . "
+    },
+    {
+      "index": 27,
+      "person_id": "Person_A",
+      "text": " Thanks , Professor . I've got it covered ! "
+    },
+    {
+      "index": 28,
+      "person_id": "Person_B",
+      "text": " Go do what you have to do , but make sure it doesn't happen again . "
+    },
+    {
+      "index": 29,
+      "person_id": "Person_B",
+      "text": " Thank you very much . It ’ s very kind of you . "
+    },
+    {
+      "index": 30,
+      "person_id": "Person_A",
+      "text": " My pleasure . "
+    },
+    {
+      "index": 31,
+      "person_id": "Person_B",
+      "text": " This is it ? "
+    },
+    {
+      "index": 32,
+      "person_id": "Person_A",
+      "text": " It ’ s up on the second floor . You have to use the stairs . The elevator isn ’ t working . "
+    }
+  ]
+}</pre>
+          </div>
+          <p class="prompt-note">These are the two initial chat messages. If strict validation rejects the model response, the implementation appends that assistant response and label-free user correction feedback. The initial prompt itself never changes.</p>
+        </details>
+      </article>
+
       <div class="pipeline" aria-label="Solution pipeline">
         <div class="pipeline-track" aria-hidden="true"><span></span></div>
         <div class="pipeline-step"><span>01</span><strong>Validate input</strong><p>Read every JSONL record before inference.</p></div>
