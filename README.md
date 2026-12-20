@@ -119,7 +119,7 @@ threads = [
 predictions = disentangle_threads(threads, settings)
 ```
 
-The function uses the configured credential resolver by default. Pass `api_key=<consumer-provided-key>` to supply credentials explicitly. It returns predictions in input order and does not invoke the CLI or spawn a subprocess. All threads are materialized and validated with the JSONL thread validator before credential resolution or external calls. Malformed in-memory input raises a descriptive `ValueError` without inference requests.
+The function uses the configured credential resolver by default. Pass `api_key=<consumer-provided-key>` to supply credentials explicitly. By default, it returns predictions in input order and propagates the first failure through the existing fail-hard batch path. It does not invoke the CLI or spawn a subprocess. All threads are materialized and validated with the JSONL thread validator before credential resolution or external calls. Malformed in-memory input raises a descriptive `ValueError` without inference requests.
 
 Consumers can also construct settings with selected values; omitted values come from the same YAML defaults:
 
@@ -133,6 +133,27 @@ settings = LLMSettings(
     ),
 )
 ```
+
+### Fail-soft batch results
+
+Set the keyword-only `fail_soft=True` option to isolate expected failures for individual input threads:
+
+```python
+results = disentangle_threads(threads, settings, fail_soft=True)
+
+for result in results:
+    if result.error is None:
+        consume_prediction(result.prediction)
+    else:
+        # Apply the caller's fallback to this input position only.
+        consume_fallback(result.thread_index, cause=result.error)
+```
+
+`consume_prediction` and `consume_fallback` represent consumer operations. The call returns one immutable `ThreadResult` per input thread, in input order. Each result has a zero-based `thread_index` and exactly one non-null outcome: `prediction` on success or `error` on an expected per-thread failure. `PartitionError` identifies model output that failed partition validation after the configured correction bound. `ExternalAPIError` identifies an endpoint, transport, or API-envelope failure. The exception object retains its type and descriptive message, including the thread index, without credentials or authorization values. `ThreadResult` is exported from `message_disentaglement`.
+
+Fail-soft mode uses the same bounded concurrency and preserves successful predictions without discarding them when another thread fails. Empty input returns an empty list. Malformed input, invalid settings, and missing credentials still raise before inference. Unexpected internal exceptions also propagate; they are not converted into results. Omitting `fail_soft` or passing `False` retains the original list-of-predictions return type and exception behavior.
+
+The option belongs only to the in-memory library API. The CLI and validator do not enable it. Any CLI partition or external-API failure still returns a non-zero status and leaves no complete prediction file.
 
 Importing `message_disentaglement` does not read configuration, resolve credentials, or perform network activity. Settings and loaded configuration are not process-wide mutable singletons.
 
