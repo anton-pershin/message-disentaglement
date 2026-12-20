@@ -11,6 +11,8 @@ llm:
   reasoning_effort: low
   temperature: 0.0
   max_completion_tokens: 8000
+  # Additional top-level request-body fields for OpenAI-compatible providers.
+  extra_body_parameters: {}
   max_concurrent_requests: 32
   request_timeout_seconds: 120.0
   max_http_attempts: 3

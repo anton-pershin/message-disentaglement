@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -145,6 +146,171 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.min_conversations, 1)
         self.assertEqual(settings.max_conversations, 5)
 
+    def test_optional_payload_fields_accept_null_and_empty_values(self) -> None:
+        cases = (
+            ({"reasoning_effort": None}, None, 8000),
+            ({"reasoning_effort": ""}, None, 8000),
+            ({"reasoning_effort": "  \t"}, None, 8000),
+            ({"max_completion_tokens": None}, "low", None),
+            ({"max_completion_tokens": ""}, "low", None),
+            ({"max_completion_tokens": "  "}, "low", None),
+            ({"reasoning_effort": "high"}, "high", 8000),
+            ({"max_completion_tokens": 4096}, "low", 4096),
+        )
+        for arguments, expected_effort, expected_tokens in cases:
+            with self.subTest(arguments=arguments):
+                direct = LLMSettings(**arguments)
+                mapped = LLMSettings.from_mapping(arguments)
+                self.assertEqual(direct, mapped)
+                self.assertEqual(direct.reasoning_effort, expected_effort)
+                self.assertEqual(direct.max_completion_tokens, expected_tokens)
+
+        self.assertEqual(LLMSettings().reasoning_effort, "low")
+        self.assertEqual(LLMSettings().max_completion_tokens, 8000)
+        self.assertEqual(LLMSettings().extra_body_parameters, {})
+
+    def test_extra_body_parameters_are_an_independent_snapshot(self) -> None:
+        values = {"chat_template_kwargs": {"enable_thinking": False}}
+        settings = LLMSettings(extra_body_parameters=values)
+        values["chat_template_kwargs"]["enable_thinking"] = True
+        self.assertEqual(
+            settings.extra_body_parameters,
+            {"chat_template_kwargs": {"enable_thinking": False}},
+        )
+
+    def test_payload_configuration_interfaces_match(self) -> None:
+        extra = {
+            "chat_template_kwargs": {"enable_thinking": False},
+            "max_tokens": 4096,
+            "flags": [True, None],
+            "label": "false",
+        }
+        expected = LLMSettings(
+            reasoning_effort=None,
+            max_completion_tokens=None,
+            extra_body_parameters=extra,
+        )
+        mapped = LLMSettings.from_mapping(
+            {
+                "reasoning_effort": None,
+                "max_completion_tokens": None,
+                "extra_body_parameters": extra,
+            }
+        )
+        inline = LLMSettings.from_overrides(
+            {
+                "llm.reasoning_effort": "null",
+                "+llm.max_completion_tokens": "",
+                "llm.extra_body_parameters": (
+                    "{chat_template_kwargs: {enable_thinking: false}, "
+                    "max_tokens: 4096, flags: [true, null], label: 'false'}"
+                ),
+            }
+        )
+        nested = LLMSettings.from_overrides(
+            {
+                "llm.reasoning_effort": "",
+                "+llm.max_completion_tokens": "null",
+                "+llm.extra_body_parameters.chat_template_kwargs.enable_thinking": (
+                    "false"
+                ),
+                "+llm.extra_body_parameters.max_tokens": "4096",
+                "+llm.extra_body_parameters.flags": "[true, null]",
+                "+llm.extra_body_parameters.label": "'false'",
+            }
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "payload.yaml"
+            path.write_text(
+                "llm:\n"
+                "  reasoning_effort: null\n"
+                '  max_completion_tokens: ""\n'
+                "  extra_body_parameters:\n"
+                "    chat_template_kwargs:\n"
+                "      enable_thinking: false\n"
+                "    max_tokens: 4096\n"
+                "    flags: [true, null]\n"
+                '    label: "false"\n',
+                encoding="utf-8",
+            )
+            from_file = LLMSettings.from_file(path)
+
+        for settings in (mapped, inline, nested, from_file):
+            with self.subTest(settings=settings):
+                self.assertEqual(settings, expected)
+                self.assertEqual(settings.extra_body_parameters, extra)
+
+    def test_invalid_optional_payload_fields_are_rejected(self) -> None:
+        for value in (1, True, [], {}):
+            with (
+                self.subTest(reasoning_effort=value),
+                self.assertRaisesRegex(ValueError, "llm.reasoning_effort"),
+            ):
+                LLMSettings(reasoning_effort=value)
+        for value in (0, -1, 1.5, True, [], {}, "8000"):
+            with (
+                self.subTest(max_completion_tokens=value),
+                self.assertRaisesRegex(ValueError, "llm.max_completion_tokens"),
+            ):
+                LLMSettings(max_completion_tokens=value)
+
+    def test_invalid_extra_body_parameters_are_rejected_safely(self) -> None:
+        secret = "sensitive-extra-body-value"
+        reserved_fields = (
+            "model",
+            "temperature",
+            "reasoning_effort",
+            "messages",
+            "response_format",
+            "max_completion_tokens",
+        )
+        for field in reserved_fields:
+            with self.subTest(reserved=field):
+                with self.assertRaisesRegex(ValueError, field) as error:
+                    LLMSettings(extra_body_parameters={field: secret})
+                self.assertNotIn(secret, str(error.exception))
+
+        invalid_values = (
+            None,
+            [],
+            "mapping",
+            {"": 1},
+            {"  ": 1},
+            {1: "value"},
+            {"outer": {"": 1}},
+            {"outer": {1: "value"}},
+            {"outer": [{"  ": 1}]},
+            {"token": {secret}},
+            {"token": b"bytes"},
+            {"token": object()},
+            {"token": complex(1, 2)},
+            {"token": float("nan")},
+            {"outer": [float("inf")]},
+            {"outer": {"token": float("-inf")}},
+        )
+        for value in invalid_values:
+            with self.subTest(value=type(value).__name__):
+                with self.assertRaisesRegex(
+                    ValueError, "llm.extra_body_parameters"
+                ) as error:
+                    LLMSettings(extra_body_parameters=value)
+                self.assertNotIn(secret, str(error.exception))
+
+    def test_malformed_extra_body_override_is_rejected_safely(self) -> None:
+        secret = "sensitive-override-value"
+        cases = (
+            {"llm.extra_body_parameters": "{unterminated"},
+            {"llm.extra_body_parameters.values": "[unterminated"},
+            {"llm.extra_body_parameters": "{token: " + secret},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                with self.assertRaisesRegex(
+                    ValueError, "llm.extra_body_parameters"
+                ) as error:
+                    LLMSettings.from_overrides(overrides)
+                self.assertNotIn(secret, str(error.exception))
+
     def test_invalid_settings_are_rejected(self) -> None:
         cases = (
             {"llm.unknown": "value"},
@@ -283,14 +449,87 @@ class HttpClientTests(unittest.TestCase):
         self.assertEqual(client.complete(messages), "partition")
         url, kwargs = post.calls[0]
         self.assertEqual(url, "https://example.invalid/v1/chat/completions")
-        self.assertEqual(kwargs["json"]["model"], "gpt-6-luna")
-        self.assertEqual(kwargs["json"]["reasoning_effort"], "low")
-        self.assertEqual(kwargs["json"]["temperature"], 0.0)
-        self.assertEqual(kwargs["json"]["max_completion_tokens"], 8000)
-        self.assertEqual(kwargs["json"]["response_format"], {"type": "json_object"})
-        self.assertEqual(kwargs["json"]["messages"], messages)
+        self.assertEqual(
+            kwargs["json"],
+            {
+                "model": "gpt-6-luna",
+                "temperature": 0.0,
+                "reasoning_effort": "low",
+                "messages": messages,
+                "response_format": {"type": "json_object"},
+                "max_completion_tokens": 8000,
+            },
+        )
+        self.assertNotIn("extra_body_parameters", kwargs["json"])
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer secret-key")
         self.assertEqual(kwargs["timeout"], 120.0)
+
+    def test_merges_extra_body_parameters_for_vllm_payload(self) -> None:
+        response = FakeResponse(
+            200, {"choices": [{"message": {"content": "partition"}}]}
+        )
+        post = FakePost([response, response])
+        extra = {
+            "chat_template_kwargs": {"enable_thinking": False},
+            "max_tokens": 4096,
+            "metadata": {"flags": [True, None], "label": "strict"},
+        }
+        settings = LLMSettings(
+            reasoning_effort=None,
+            max_completion_tokens=None,
+            extra_body_parameters=extra,
+            max_http_attempts=1,
+        )
+        original_extra = deepcopy(settings.extra_body_parameters)
+        messages = [{"role": "user", "content": "label-free"}]
+        original_messages = deepcopy(messages)
+        client = OpenAICompatibleClient(
+            settings, "secret-key", environment={}, http_post=post
+        )
+
+        self.assertEqual(client.complete(messages), "partition")
+        self.assertEqual(client.complete(messages), "partition")
+        expected = {
+            "model": "gpt-6-luna",
+            "temperature": 0.0,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            **extra,
+        }
+        for _, kwargs in post.calls:
+            self.assertEqual(kwargs["json"], expected)
+            self.assertNotIn("reasoning_effort", kwargs["json"])
+            self.assertNotIn("max_completion_tokens", kwargs["json"])
+            self.assertNotIn("extra_body_parameters", kwargs["json"])
+        self.assertIsNot(post.calls[0][1]["json"], post.calls[1][1]["json"])
+        self.assertEqual(messages, original_messages)
+        self.assertEqual(settings.extra_body_parameters, original_extra)
+
+    def test_optional_payload_fields_are_independently_omitted(self) -> None:
+        cases = (
+            ({"reasoning_effort": None}, {"max_completion_tokens": 8000}),
+            ({"max_completion_tokens": ""}, {"reasoning_effort": "low"}),
+            ({"reasoning_effort": " ", "max_completion_tokens": None}, {}),
+        )
+        for arguments, expected_optional_fields in cases:
+            with self.subTest(arguments=arguments):
+                response = FakeResponse(
+                    200, {"choices": [{"message": {"content": "partition"}}]}
+                )
+                post = FakePost([response])
+                client = OpenAICompatibleClient(
+                    LLMSettings(**arguments),
+                    "secret-key",
+                    environment={},
+                    http_post=post,
+                )
+                client.complete([])
+                payload = post.calls[0][1]["json"]
+                for name in ("reasoning_effort", "max_completion_tokens"):
+                    if name in expected_optional_fields:
+                        self.assertEqual(payload[name], expected_optional_fields[name])
+                    else:
+                        self.assertNotIn(name, payload)
 
     def test_legacy_base_url_override_and_configured_fallback(self) -> None:
         cases = (

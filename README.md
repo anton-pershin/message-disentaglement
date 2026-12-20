@@ -42,6 +42,60 @@ The CLI loads `config/config_disentangle.yaml` before applying overrides. This f
 
 `LLM_BASE_URL` overrides `OPENAI_BASE_URL`, which overrides configured `llm.base_url`. The two environment variables are optional. When both are absent, the configured base URL is used.
 
+### Provider-specific request bodies
+
+Use `llm.extra_body_parameters` to add provider-specific fields to the top-level chat-completions JSON body. The default is an empty mapping, which leaves the request unchanged. Each value must be JSON-serializable; nested objects must have non-empty string keys, and numbers must be finite. The mapping itself is not sent as an `extra_body_parameters` field.
+
+For a vLLM deployment that serves Qwen3 without thinking, use configuration such as:
+
+```yaml
+llm:
+  base_url: https://vllm.example/v1
+  model: Qwen3
+  reasoning_effort: null
+  max_completion_tokens: null
+  extra_body_parameters:
+    chat_template_kwargs:
+      enable_thinking: false
+    max_tokens: 8000
+```
+
+This sends `chat_template_kwargs` and `max_tokens` at the top level and omits `reasoning_effort` and `max_completion_tokens`. Remove `max_tokens` if the deployment does not need the legacy token-limit field. The client still requests `response_format: {"type": "json_object"}` and applies the same strict partition parser to the response.
+
+`reasoning_effort` and `max_completion_tokens` are independently optional. Null, empty, or whitespace-only values normalize to null and remove the corresponding request key. When present, reasoning effort must be a non-empty string and maximum completion tokens must be a positive integer. An omitted Python constructor argument still inherits its YAML default; pass an explicit null or empty value to disable that field:
+
+```python
+from message_disentaglement import LLMSettings
+
+settings = LLMSettings(
+    base_url="https://vllm.example/v1",
+    model="Qwen3",
+    reasoning_effort=None,
+    max_completion_tokens="",
+    extra_body_parameters={
+        "chat_template_kwargs": {"enable_thinking": False},
+        "max_tokens": 8000,
+    },
+)
+```
+
+The same settings work through CLI overrides. Extra-body override values use YAML syntax, so quote the complete shell argument and any string that YAML would otherwise convert:
+
+```bash
+python disentangle.py \
+  input_jsonl=path/to/threads.jsonl \
+  output_json=path/to/predictions.jsonl \
+  llm.base_url=https://vllm.example/v1 \
+  llm.model=Qwen3 \
+  llm.reasoning_effort=null \
+  llm.max_completion_tokens= \
+  'llm.extra_body_parameters={chat_template_kwargs: {enable_thinking: false}, max_tokens: 8000}'
+```
+
+Nested overrides are also supported, for example `llm.extra_body_parameters.chat_template_kwargs.enable_thinking=false` and `+llm.extra_body_parameters.max_tokens=8000`. Their values are parsed as YAML scalars or collections. Other override keys retain their existing conversion behavior.
+
+Extra parameters cannot replace the standard request fields `model`, `temperature`, `reasoning_effort`, `messages`, `response_format`, or `max_completion_tokens`. Configure optional standard fields through their own keys. Other fields, including `max_tokens`, are allowed. Invalid mappings, values, and reserved-field overlaps fail settings validation before inference, and errors do not include extra-body values.
+
 The system template supports `$conversation_range`, `$min_messages_per_conversation`, `$speakers`, and `$grouping_hints`. The correction template supports `$missing_indices`, `$duplicate_indices`, `$last_message_index`, and `$split_hints`. The grouping placeholders expand to optional constraint fragments; they are empty when the corresponding hints are absent or intact. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code. Settings validate template syntax and allowed placeholder names when constructed.
 
 The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
