@@ -4,3 +4,4 @@ black>=24.0
 isort>=5.0
 pylint>=3.0
 mypy>=1.0
+types-PyYAML>=6.0.0

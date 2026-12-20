@@ -7,12 +7,15 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields
+from math import isfinite
 from pathlib import Path
+from string import Template
 from typing import Any, Callable, Mapping, Protocol
 
 import httpx
 
 from message_disentaglement.baseline import Prediction, Thread, build_prediction
+from message_disentaglement.configuration import load_configuration
 
 
 class ExternalAPIError(RuntimeError):
@@ -44,32 +47,111 @@ def _parse_float(name: str, value: str) -> float:
         raise ValueError(f"{name} must be numeric, got {value!r}") from error
 
 
-@dataclass(frozen=True)
-class LLMSettings:  # pylint: disable=too-many-instance-attributes
-    """Hold and validate external-LLM configuration."""
+def _validate_template(name: str, template: str, allowed: set[str]) -> None:
+    """Reject invalid syntax and unsupported placeholders on Python 3.10+."""
+    parsed = Template(template)
+    for match in parsed.pattern.finditer(template):
+        if match.group("invalid") is not None:
+            raise ValueError(
+                f"Invalid placeholder syntax in llm.{name}: {match.group(0)!r}"
+            )
+        placeholder = match.group("named") or match.group("braced")
+        if placeholder is not None and placeholder not in allowed:
+            raise ValueError(
+                f"llm.{name} contains unsupported placeholder {placeholder!r}"
+            )
 
-    base_url: str = "https://caila.io/api/openai/v1"
-    model: str = "gpt-6-luna"
-    reasoning_effort: str = "low"
-    temperature: float = 0.0
-    max_completion_tokens: int = 8000
-    max_concurrent_requests: int = 32
-    request_timeout_seconds: float = 120.0
-    max_http_attempts: int = 3
-    max_correction_attempts: int = 3
-    api_key_env: str = "CAILA_API_KEY"
-    api_key_file: str = "~/.config/env/common.sh"
-    min_conversations: int = 2
-    max_conversations: int = 3
-    min_messages_per_conversation: int = 10
 
-    def __post_init__(self) -> None:
+@dataclass(frozen=True, init=False)
+class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-arguments
+    """Hold and validate external-LLM configuration from the shared YAML file."""
+
+    base_url: str
+    model: str
+    reasoning_effort: str
+    temperature: float
+    max_completion_tokens: int
+    max_concurrent_requests: int
+    request_timeout_seconds: float
+    max_http_attempts: int
+    max_correction_attempts: int
+    api_key_env: str
+    api_key_file: str
+    min_conversations: int
+    max_conversations: int
+    min_messages_per_conversation: int
+    system_prompt_template: str
+    correction_feedback_template: str
+
+    # pylint: disable=unused-argument
+    # pylint: disable-next=too-many-locals,too-many-positional-arguments
+    def __init__(
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        temperature: float | None = None,
+        max_completion_tokens: int | None = None,
+        max_concurrent_requests: int | None = None,
+        request_timeout_seconds: float | None = None,
+        max_http_attempts: int | None = None,
+        max_correction_attempts: int | None = None,
+        api_key_env: str | None = None,
+        api_key_file: str | None = None,
+        min_conversations: int | None = None,
+        max_conversations: int | None = None,
+        min_messages_per_conversation: int | None = None,
+        system_prompt_template: str | None = None,
+        correction_feedback_template: str | None = None,
+    ) -> None:
+        arguments = locals()
+        provided = {item.name: arguments[item.name] for item in fields(self)}
+        defaults = self._default_values()
+        names = {item.name for item in fields(self)}
+        unknown = sorted(set(defaults) - names)
+        if unknown:
+            raise ValueError(f"Unknown LLM configuration key: llm.{unknown[0]}")
+        missing = sorted(names - set(defaults))
+        if missing:
+            raise ValueError(f"Missing LLM configuration key: llm.{missing[0]}")
+        for item in fields(self):
+            value = provided[item.name]
+            if value is None:
+                value = defaults[item.name]
+            object.__setattr__(self, item.name, value)
         self.validate()
+
+    # pylint: enable=unused-argument
+    @staticmethod
+    def _default_values() -> dict[str, Any]:
+        configuration = load_configuration()
+        values = configuration.get("llm")
+        if not isinstance(values, dict):
+            raise ValueError("Configuration key 'llm' must be a mapping")
+        return values
+
+    @classmethod
+    def from_config(cls, configuration: Mapping[str, Any]) -> "LLMSettings":
+        """Build settings from a loaded root configuration mapping."""
+        values = configuration.get("llm")
+        if not isinstance(values, Mapping):
+            raise ValueError("Configuration key 'llm' must be a mapping")
+        return cls.from_mapping(values)
+
+    @classmethod
+    def from_file(cls, config_path: str | Path) -> "LLMSettings":
+        """Build settings from a YAML file without changing global state."""
+        return cls.from_config(load_configuration(config_path=config_path))
 
     @classmethod
     def from_overrides(cls, overrides: Mapping[str, str]) -> "LLMSettings":
-        """Build settings from supported ``llm.*`` command-line overrides."""
-        defaults = cls()
+        """Build settings from supported Hydra-style command-line overrides."""
+        configuration = load_configuration(overrides)
+        return cls.from_config(configuration)
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any]) -> "LLMSettings":
+        """Build settings from selected values over the YAML defaults."""
         parsers: dict[str, Callable[[str, str], Any]] = {
             "temperature": _parse_float,
             "max_completion_tokens": _parse_integer,
@@ -81,38 +163,67 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes
             "max_conversations": _parse_integer,
             "min_messages_per_conversation": _parse_integer,
         }
-        names = {item.name for item in fields(LLMSettings)}
-        unknown = sorted(
-            key for key in overrides if key.startswith("llm.") and key[4:] not in names
-        )
+        names = {item.name for item in fields(cls)}
+        unknown = sorted(set(values) - names)
         if unknown:
-            raise ValueError(f"Unknown LLM configuration key: {unknown[0]}")
+            raise ValueError(f"Unknown LLM configuration key: llm.{unknown[0]}")
         updates: dict[str, Any] = {}
-        for name in names:
+        for name, raw_value in values.items():
             key = f"llm.{name}"
-            if key not in overrides:
-                continue
-            raw_value = overrides[key]
+            if raw_value is None:
+                raise ValueError(f"{key} must not be null")
             parser = parsers.get(name)
-            if parser is not None:
+            if parser is not None and isinstance(raw_value, str):
                 updates[name] = parser(key, raw_value)
             else:
-                if not raw_value:
-                    raise ValueError(f"{key} must not be empty")
                 updates[name] = raw_value
-        values = {
-            item.name: getattr(defaults, item.name) for item in fields(LLMSettings)
-        }
-        values.update(updates)
-        return cls(**values)
+        return cls(**updates)
 
+    # pylint: disable-next=too-many-branches
     def validate(self) -> None:
         """Reject settings that could cause incomplete or unbounded execution."""
-        for name in ("base_url", "model", "reasoning_effort", "api_key_env"):
-            if not getattr(self, name).strip():
-                raise ValueError(f"llm.{name} must not be empty")
-        if not self.api_key_file.strip():
-            raise ValueError("llm.api_key_file must not be empty")
+        string_fields = (
+            "base_url",
+            "model",
+            "reasoning_effort",
+            "api_key_env",
+            "api_key_file",
+            "system_prompt_template",
+            "correction_feedback_template",
+        )
+        for name in string_fields:
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"llm.{name} must be a non-empty string")
+        integer_fields = (
+            "max_completion_tokens",
+            "max_concurrent_requests",
+            "max_http_attempts",
+            "max_correction_attempts",
+            "min_conversations",
+            "max_conversations",
+            "min_messages_per_conversation",
+        )
+        for name in integer_fields:
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"llm.{name} must be an integer")
+        for name in ("temperature", "request_timeout_seconds"):
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise ValueError(f"llm.{name} must be numeric")
+            if not isfinite(value):
+                raise ValueError(f"llm.{name} must be finite")
+        _validate_template(
+            "system_prompt_template",
+            self.system_prompt_template,
+            {"conversation_range", "min_messages_per_conversation", "speakers"},
+        )
+        _validate_template(
+            "correction_feedback_template",
+            self.correction_feedback_template,
+            {"missing_indices", "duplicate_indices", "last_message_index"},
+        )
         if self.max_concurrent_requests < 1:
             raise ValueError("llm.max_concurrent_requests must be at least 1")
         if not 1 <= self.max_http_attempts <= 3:
@@ -149,26 +260,38 @@ class CredentialResolver:  # pylint: disable=too-few-public-methods
     def resolve(self) -> str:
         """Return a non-empty key without logging or executing the source file."""
         name = self._settings.api_key_env
-        environment_value = self._environment.get(name)
-        if environment_value and environment_value.strip():
-            return environment_value.strip()
-        try:
-            path = Path(self._settings.api_key_file).expanduser()
-            contents = path.read_text(encoding="utf-8")
-        except (OSError, RuntimeError) as error:
+        names = [name]
+        if name == "LLM_API_KEY":
+            names.append("CAILA_API_KEY")
+        names_description = ", ".join(repr(candidate) for candidate in names)
+        contents: str | None = None
+        read_error: OSError | RuntimeError | UnicodeError | None = None
+        for candidate in names:
+            environment_value = self._environment.get(candidate)
+            if environment_value and environment_value.strip():
+                return environment_value.strip()
+            if contents is None and read_error is None:
+                try:
+                    path = Path(self._settings.api_key_file).expanduser()
+                    contents = path.read_text(encoding="utf-8")
+                except (OSError, RuntimeError, UnicodeError) as error:
+                    read_error = error
+            if contents is None:
+                continue
+            value: str | None = None
+            for line in contents.splitlines():
+                parsed = self._parse_assignment(line, candidate)
+                if parsed is not None:
+                    value = parsed
+            if value:
+                return value
+        if read_error is not None:
             raise ValueError(
-                f"API key {name!r} is unavailable and its file cannot be read: "
-                f"{self._settings.api_key_file}"
-            ) from error
-        value: str | None = None
-        for line in contents.splitlines():
-            parsed = self._parse_assignment(line, name)
-            if parsed is not None:
-                value = parsed
-        if value:
-            return value
+                f"API keys {names_description} are unavailable and the credential "
+                f"file cannot be read: {self._settings.api_key_file}"
+            ) from read_error
         raise ValueError(
-            f"API key {name!r} is missing from the environment and "
+            f"API keys {names_description} are missing from the environment and "
             f"{self._settings.api_key_file}"
         )
 
@@ -213,9 +336,13 @@ class OpenAICompatibleClient:  # pylint: disable=too-few-public-methods
         """Return model content with bounded handling for transient HTTP errors."""
         if self._environment.get("VALIDATION_FORCE_EXTERNAL_API_UNAVAILABLE") == "1":
             raise ExternalAPIError("External inference API is unavailable")
-        base_url = (
-            self._environment.get("OPENAI_BASE_URL") or self._settings.base_url
-        ).rstrip("/")
+        base_url = self._settings.base_url.strip()
+        for name in ("LLM_BASE_URL", "OPENAI_BASE_URL"):
+            environment_value = self._environment.get(name)
+            if environment_value and environment_value.strip():
+                base_url = environment_value.strip()
+                break
+        base_url = base_url.rstrip("/")
         payload = {
             "model": self._settings.model,
             "temperature": self._settings.temperature,
@@ -346,6 +473,17 @@ class LLMTransformer:
             f"{last_error}"
         ) from last_error
 
+    @staticmethod
+    def _render_template(
+        name: str, template: str, substitutions: Mapping[str, object]
+    ) -> str:
+        try:
+            return Template(template).substitute(substitutions)
+        except (KeyError, ValueError) as error:
+            raise ValueError(
+                f"llm.{name} contains an unknown or invalid placeholder"
+            ) from error
+
     def _system_prompt(self, messages: list[dict[str, Any]]) -> str:
         minimum = self._settings.min_conversations
         maximum = self._settings.max_conversations
@@ -360,26 +498,19 @@ class LLMTransformer:
             speakers = f"{person_ids[0]} and {person_ids[1]}"
         else:
             speakers = "the person_id values in each source conversation"
-        return (
-            "You recover the source conversations in an interleaved message thread.\n"
-            f"The input contains {conversation_range} independent two-person "
-            "conversations. Each source conversation contains at least "
-            f"{self._settings.min_messages_per_conversation} messages. Within each "
-            f"source conversation, speakers alternate between {speakers}, and source "
-            "message order is preserved in the interleaved sequence.\n"
-            "Assign every input message to exactly one source conversation. Use "
-            "semantic continuity, question-answer relations, topic, references, and "
-            "speaker-turn constraints. Infer the number of conversations.\n"
-            'Return only a JSON object with this shape: {"conversations":['
-            '{"conversation_id":"conversation_0","message_indices":[0,2]}]}.\n'
-            "Use zero-based input indices. Each conversation_id must be unique. "
-            "Every input index must occur exactly once across all conversations. "
-            "List indices in ascending order. Do not include message text or "
-            "explanations in the response."
+        return self._render_template(
+            "system_prompt_template",
+            self._settings.system_prompt_template,
+            {
+                "conversation_range": conversation_range,
+                "min_messages_per_conversation": (
+                    self._settings.min_messages_per_conversation
+                ),
+                "speakers": speakers,
+            },
         )
 
-    @staticmethod
-    def _correction_feedback(content: str, message_count: int) -> str:
+    def _correction_feedback(self, content: str, message_count: int) -> str:
         indices: list[int] = []
         try:
             payload = json.loads(content)
@@ -394,13 +525,14 @@ class LLMTransformer:
         duplicates = sorted(
             index for index, count in Counter(indices).items() if count > 1
         )
-        return (
-            "The previous response was invalid. "
-            f"Missing zero-based indices: {missing}. "
-            f"Duplicate indices: {duplicates}. "
-            "Reconsider the complete thread and return a corrected complete JSON "
-            "partition. Check that every index from 0 through "
-            f"{message_count - 1} occurs exactly once."
+        return self._render_template(
+            "correction_feedback_template",
+            self._settings.correction_feedback_template,
+            {
+                "missing_indices": missing,
+                "duplicate_indices": duplicates,
+                "last_message_index": message_count - 1,
+            },
         )
 
 
