@@ -6,6 +6,7 @@ import shlex
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass, fields
 from math import isfinite
 from pathlib import Path
@@ -447,7 +448,8 @@ class OpenAICompatibleClient:  # pylint: disable=too-few-public-methods
     ) -> None:
         if not api_key:
             raise ValueError("API key must not be empty")
-        self._settings = settings
+        settings.validate()
+        self._settings = deepcopy(settings)
         self._api_key = api_key
         self._environment = os.environ if environment is None else environment
         self._post = httpx.post if http_post is None else http_post

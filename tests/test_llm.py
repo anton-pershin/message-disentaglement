@@ -505,6 +505,38 @@ class HttpClientTests(unittest.TestCase):
         self.assertEqual(messages, original_messages)
         self.assertEqual(settings.extra_body_parameters, original_extra)
 
+    def test_client_uses_a_settings_snapshot(self) -> None:
+        response = FakeResponse(
+            200, {"choices": [{"message": {"content": "partition"}}]}
+        )
+        post = FakePost([response])
+        settings = LLMSettings(
+            extra_body_parameters={
+                "chat_template_kwargs": {"enable_thinking": False},
+                "max_tokens": 4096,
+            }
+        )
+        client = OpenAICompatibleClient(
+            settings, "secret-key", environment={}, http_post=post
+        )
+        settings.extra_body_parameters["chat_template_kwargs"]["enable_thinking"] = True
+        settings.extra_body_parameters["max_tokens"] = 1
+
+        client.complete([])
+        payload = post.calls[0][1]["json"]
+        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(payload["max_tokens"], 4096)
+
+    def test_client_revalidates_mutated_settings_before_use(self) -> None:
+        settings = LLMSettings()
+        settings.extra_body_parameters["messages"] = "invalid-override"
+        post = FakePost([])
+        with self.assertRaisesRegex(ValueError, "reserved request field 'messages'"):
+            OpenAICompatibleClient(
+                settings, "secret-key", environment={}, http_post=post
+            )
+        self.assertEqual(post.calls, [])
+
     def test_optional_payload_fields_are_independently_omitted(self) -> None:
         cases = (
             ({"reasoning_effort": None}, {"max_completion_tokens": 8000}),
