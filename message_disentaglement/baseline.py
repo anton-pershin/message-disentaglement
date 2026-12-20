@@ -9,6 +9,30 @@ Thread = dict[str, Any]
 Prediction = dict[str, list[dict[str, str]]]
 
 
+def _validate_hints(thread: Thread, location: str, message_count: int) -> None:
+    """Validate optional grouping constraints after message validation."""
+    if "hints" not in thread:
+        return
+    hints = thread["hints"]
+    if not isinstance(hints, list):
+        raise ValueError(f"{location}: hints must be a list")
+    for group_number, group in enumerate(hints, start=1):
+        if not isinstance(group, list) or not group:
+            raise ValueError(
+                f"{location}: hints group {group_number} must be a non-empty list"
+            )
+        for index in group:
+            if not isinstance(index, int) or isinstance(index, bool):
+                raise ValueError(
+                    f"{location}: hints group {group_number} indices must be integers"
+                )
+            if not 0 <= index < message_count:
+                raise ValueError(
+                    f"{location}: hints group {group_number} index {index} "
+                    f"is outside the range 0 through {message_count - 1}"
+                )
+
+
 def validate_thread(thread: Any, location: str) -> Thread:
     """Validate one label-free thread and include its source in any error."""
     if not isinstance(thread, dict):
@@ -27,6 +51,7 @@ def validate_thread(thread: Any, location: str) -> Thread:
                     f"{location}: message {message_number} field {field!r} "
                     "must be a string"
                 )
+    _validate_hints(thread, location, len(messages))
     return thread
 
 
