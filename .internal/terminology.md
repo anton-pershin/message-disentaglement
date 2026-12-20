@@ -9,7 +9,8 @@
 | Source conversation | The original conversation to which a message belongs. |
 | Artificial person ID | A label identifying a message's participant role. It does not necessarily identify the message's source conversation. |
 | Ground-truth conversation membership | The correct mapping from each message to its source conversation, retained by the validation subproject and excluded from solution inputs. |
-| Label-free input thread | An interleaved message thread containing message text and artificial person IDs without ground-truth conversation membership. |
+| Grouping hint | A non-empty list of zero-based message indices that must receive the same predicted conversation ID. It constrains the partition without supplying a conversation label. |
+| Label-free input thread | An interleaved message thread containing message text and artificial person IDs, with optional grouping hints, without ground-truth conversation membership. |
 | Predicted conversation ID | A solution-generated label identifying a predicted conversation within one thread. Equal IDs denote the same predicted conversation, but the ID strings need not match ground-truth labels. |
 | Prediction | A thread's messages together with their predicted conversation IDs, preserving input thread order, message order, message content, and stable alignment. |
 | External inference API | A service outside the solution repository that performs LLM inference for a disentanglement method. |

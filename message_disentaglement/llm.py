@@ -217,12 +217,22 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         _validate_template(
             "system_prompt_template",
             self.system_prompt_template,
-            {"conversation_range", "min_messages_per_conversation", "speakers"},
+            {
+                "conversation_range",
+                "min_messages_per_conversation",
+                "speakers",
+                "grouping_hints",
+            },
         )
         _validate_template(
             "correction_feedback_template",
             self.correction_feedback_template,
-            {"missing_indices", "duplicate_indices", "last_message_index"},
+            {
+                "missing_indices",
+                "duplicate_indices",
+                "last_message_index",
+                "split_hints",
+            },
         )
         if self.max_concurrent_requests < 1:
             raise ValueError("llm.max_concurrent_requests must be at least 1")
@@ -398,6 +408,28 @@ class OpenAICompatibleClient:  # pylint: disable=too-few-public-methods
         return content
 
 
+def _grouping_hints_prompt(hints: list[list[int]]) -> str:
+    """Render an optional system-prompt fragment without changing empty input."""
+    if not hints:
+        return ""
+    return (
+        "\nGrouping hints are constraints, not conversation IDs: "
+        f"{json.dumps(hints)}. Every message index within each inner list must be "
+        "assigned to the same conversation. Different hint groups may share a "
+        "conversation, and unhinted messages may join any conversation."
+    )
+
+
+def _split_hints_prompt(split_hints: list[list[int]]) -> str:
+    """Render correction feedback only when a complete response splits hints."""
+    if not split_hints:
+        return ""
+    return (
+        f" Split grouping hints: {json.dumps(split_hints)}. All indices in each "
+        "split hint must stay in the same conversation."
+    )
+
+
 class LLMTransformer:
     """Transform label-free threads into predictions with an external LLM."""
 
@@ -430,7 +462,8 @@ class LLMTransformer:
     def transform(self, thread: Thread) -> Prediction:
         """Return one complete prediction with bounded correction attempts."""
         messages = thread["messages"]
-        prompt = self._system_prompt(messages)
+        hints = thread.get("hints", [])
+        prompt = self._system_prompt(messages, hints)
         serialized = json.dumps(
             {
                 "messages": [
@@ -452,7 +485,7 @@ class LLMTransformer:
         last_error: PartitionError | None = None
         for correction_attempt in range(self._settings.max_correction_attempts + 1):
             if correction_attempt:
-                feedback = self._correction_feedback(content, len(messages))
+                feedback = self._correction_feedback(content, len(messages), hints)
                 conversation.extend(
                     [
                         {"role": "assistant", "content": content},
@@ -461,7 +494,7 @@ class LLMTransformer:
                 )
                 content = self._client.complete(list(conversation))
             try:
-                labels = parse_partition(content, len(messages))
+                labels = parse_partition(content, len(messages), hints)
             except PartitionError as error:
                 last_error = error
             else:
@@ -484,7 +517,9 @@ class LLMTransformer:
                 f"llm.{name} contains an unknown or invalid placeholder"
             ) from error
 
-    def _system_prompt(self, messages: list[dict[str, Any]]) -> str:
+    def _system_prompt(
+        self, messages: list[dict[str, Any]], hints: list[list[int]]
+    ) -> str:
         minimum = self._settings.min_conversations
         maximum = self._settings.max_conversations
         if (minimum, maximum) == (2, 3):
@@ -507,10 +542,13 @@ class LLMTransformer:
                     self._settings.min_messages_per_conversation
                 ),
                 "speakers": speakers,
+                "grouping_hints": _grouping_hints_prompt(hints),
             },
         )
 
-    def _correction_feedback(self, content: str, message_count: int) -> str:
+    def _correction_feedback(
+        self, content: str, message_count: int, hints: list[list[int]]
+    ) -> str:
         indices: list[int] = []
         try:
             payload = json.loads(content)
@@ -525,6 +563,7 @@ class LLMTransformer:
         duplicates = sorted(
             index for index, count in Counter(indices).items() if count > 1
         )
+        split_hints = _response_split_hints(content, message_count, hints)
         return self._render_template(
             "correction_feedback_template",
             self._settings.correction_feedback_template,
@@ -532,6 +571,7 @@ class LLMTransformer:
                 "missing_indices": missing,
                 "duplicate_indices": duplicates,
                 "last_message_index": message_count - 1,
+                "split_hints": _split_hints_prompt(split_hints),
             },
         )
 
@@ -545,8 +585,15 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def parse_partition(content: str, message_count: int) -> list[str]:
-    """Parse a model partition and require exactly one label per input message."""
+def _split_hint_groups(labels: list[str], hints: list[list[int]]) -> list[list[int]]:
+    """Return each hint whose input indices have different conversation labels."""
+    return [group for group in hints if len({labels[index] for index in group}) > 1]
+
+
+def parse_partition(
+    content: str, message_count: int, hints: list[list[int]] | None = None
+) -> list[str]:
+    """Parse a complete model partition and enforce optional grouping hints."""
     try:
         payload = json.loads(content, object_pairs_hook=_unique_json_object)
     except json.JSONDecodeError as error:
@@ -588,4 +635,21 @@ def parse_partition(content: str, message_count: int) -> list[str]:
     missing = [index for index, label in enumerate(labels) if label is None]
     if missing:
         raise PartitionError(f"Missing message indices: {missing}")
-    return [label for label in labels if label is not None]
+    parsed_labels = [label for label in labels if label is not None]
+    split_hints = _split_hint_groups(parsed_labels, hints or [])
+    if split_hints:
+        raise PartitionError(f"Split grouping hints: {json.dumps(split_hints)}")
+    return parsed_labels
+
+
+def _response_split_hints(
+    content: str, message_count: int, hints: list[list[int]]
+) -> list[list[int]]:
+    """Find split hints only in an otherwise structurally valid response."""
+    if not hints:
+        return []
+    try:
+        labels = parse_partition(content, message_count)
+    except PartitionError:
+        return []
+    return _split_hint_groups(labels, hints)

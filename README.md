@@ -42,7 +42,7 @@ The CLI loads `config/config_disentangle.yaml` before applying overrides. This f
 
 `LLM_BASE_URL` overrides `OPENAI_BASE_URL`, which overrides configured `llm.base_url`. The two environment variables are optional. When both are absent, the configured base URL is used.
 
-The system template supports `$conversation_range`, `$min_messages_per_conversation`, and `$speakers`. The correction template supports `$missing_indices`, `$duplicate_indices`, and `$last_message_index`. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code. Settings validate template syntax and allowed placeholder names when constructed.
+The system template supports `$conversation_range`, `$min_messages_per_conversation`, `$speakers`, and `$grouping_hints`. The correction template supports `$missing_indices`, `$duplicate_indices`, `$last_message_index`, and `$split_hints`. The grouping placeholders expand to optional constraint fragments; they are empty when the corresponding hints are absent or intact. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code. Settings validate template syntax and allowed placeholder names when constructed.
 
 The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
 
@@ -95,19 +95,27 @@ The baseline assigns every message in a thread to `conversation_0`. It performs 
 
 ## Input and output
 
-Input is UTF-8 JSONL with one thread per line. Every thread must have a non-empty `messages` list; every message must have string `text` and `person_id` fields:
+Input is UTF-8 JSONL with one thread per line. Every thread must have a non-empty `messages` list; every message must have string `text` and `person_id` fields. A thread may also have an optional `hints` list:
 
 ```json
-{"messages":[{"text":"Hello","person_id":"person_0"},{"text":"Hi","person_id":"person_1"}]}
+{"messages":[{"text":"Hello","person_id":"person_0"},{"text":"Hi","person_id":"person_1"},{"text":"More","person_id":"person_0"}],"hints":[[0,2]]}
 ```
 
-Only message indices, text, and person IDs enter LLM requests. Output is UTF-8 JSONL with one prediction per input thread and only the documented prediction fields:
+Each hint is a non-empty list of zero-based integer message indices. Every index must exist in the thread. Booleans, other non-integer values, negative or out-of-range indices, non-list groups, and empty groups are rejected before inference. `hints: []` is equivalent to omitted hints. Singleton groups, repeated indices within one group, and overlapping groups are valid.
+
+A hint is a constraint, not a conversation label: all its messages must receive the same `predicted_conversation_id`. Different hint groups may share a conversation, and unhinted messages may join any conversation. Overlapping hints apply both equality constraints. The model still infers conversation IDs, count, and naming.
+
+The default system prompt states the current groups and this constraint before the initial request. A response that splits a group fails partition validation. The correction feedback names each split group, and every corrected response is checked again. Exhausting `llm.max_correction_attempts` fails the run without a complete prediction file.
+
+The user payload contains only message indices, text, and person IDs. Output is UTF-8 JSONL with one prediction per input thread and only the documented prediction fields; input hints are not copied to output:
 
 ```json
 {"messages": [{"text": "Hello", "person_id": "person_0", "predicted_conversation_id": "conversation_0"}, {"text": "Hi", "person_id": "person_1", "predicted_conversation_id": "conversation_1"}]}
 ```
 
 Thread order, message order, text, and person IDs are preserved. Missing output directories are created, and the output path is printed on success. Predictions are written through a temporary file so failed runs do not leave partial output.
+
+For a dataset with at least one hint group, consumers can compute hint-respect rate from input and output alone: `100 * intact_groups / total_groups`. A group is intact when all its referenced messages have one predicted conversation ID. Every successful LLM or baseline prediction keeps 100% of its groups intact. This calculation uses no ground-truth conversation labels.
 
 ## Tests
 
