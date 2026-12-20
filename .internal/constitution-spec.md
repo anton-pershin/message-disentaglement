@@ -20,7 +20,7 @@ Autonomous.
 ### 2. Requirement analysis
 
 #### 2.1. Functional requirements
-- **FR1 — Thread input.** The solution shall read one or more interleaved message threads from a configured input. Each thread shall contain ordered messages with text and artificial person IDs. Input threads shall not contain ground-truth source-conversation labels. Any dataset conforming to the documented input schema shall be supported without dataset-specific implementation changes.
+- **FR1 — Thread input.** The solution shall read one or more interleaved message threads from a configured input. Each thread shall contain ordered messages with text and artificial person IDs. Input threads shall not contain ground-truth source-conversation labels but they may optionally contain grouping hints. Any dataset conforming to the documented input schema shall be supported without dataset-specific implementation changes.
 - **FR2 — Message assignment.** The solution shall assign every message in each thread to exactly one predicted conversation. Equal predicted conversation IDs shall denote membership in the same conversation within a thread. The solution shall preserve input thread order, message order, and message content. Predicted IDs need not equal ground-truth label strings.
 - **FR3 — Prediction persistence.** The solution shall run the selected method over all configured threads and persist the predictions in a documented machine-readable format with stable thread and message alignment. It shall create missing output directories and report the resulting output path. It shall not silently omit threads or messages after a failure.
 
