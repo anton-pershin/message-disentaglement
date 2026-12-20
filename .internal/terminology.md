@@ -13,6 +13,7 @@
 | Label-free input thread | An interleaved message thread containing message text and artificial person IDs, with optional grouping hints, without ground-truth conversation membership. |
 | Predicted conversation ID | A solution-generated label identifying a predicted conversation within one thread. Equal IDs denote the same predicted conversation, but the ID strings need not match ground-truth labels. |
 | Prediction | A thread's messages together with their predicted conversation IDs, preserving input thread order, message order, message content, and stable alignment. |
+| Thread result | The fail-soft library outcome for one input position, containing its zero-based thread index and exactly one of a prediction or an expected per-thread execution error. |
 | External inference API | A service outside the solution repository that performs LLM inference for a disentanglement method. |
 
 ### Pipeline components
