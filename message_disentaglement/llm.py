@@ -6,6 +6,7 @@ import shlex
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass, fields
 from math import isfinite
 from pathlib import Path
@@ -62,15 +63,84 @@ def _validate_template(name: str, template: str, allowed: set[str]) -> None:
             )
 
 
+_RESERVED_REQUEST_FIELDS = frozenset(
+    {
+        "model",
+        "temperature",
+        "reasoning_effort",
+        "messages",
+        "response_format",
+        "max_completion_tokens",
+    }
+)
+
+
+class _UnsetValue:  # pylint: disable=too-few-public-methods
+    """Distinguish omitted constructor arguments from explicit null values."""
+
+
+_UNSET = _UnsetValue()
+
+
+def _is_json_value(value: Any) -> bool:
+    """Return whether a value has a finite, string-keyed JSON representation."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return True
+    if isinstance(value, float):
+        return isfinite(value)
+    if isinstance(value, Mapping):
+        return all(
+            isinstance(key, str) and bool(key.strip()) and _is_json_value(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return all(_is_json_value(item) for item in value)
+    return False
+
+
+def _validate_extra_body_parameters(value: Any) -> None:
+    """Reject unsafe or ambiguous provider-specific request parameters."""
+    if not isinstance(value, Mapping):
+        raise ValueError("llm.extra_body_parameters must be a mapping")
+    for key in value:
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(
+                "llm.extra_body_parameters must have non-empty string keys"
+            )
+        if key in _RESERVED_REQUEST_FIELDS:
+            raise ValueError(
+                "llm.extra_body_parameters must not override reserved request "
+                f"field {key!r}"
+            )
+    try:
+        valid = _is_json_value(value)
+    except RecursionError:
+        valid = False
+    if not valid:
+        raise ValueError(
+            "llm.extra_body_parameters must contain only finite JSON values "
+            "with non-empty string keys"
+        )
+
+
+def _copy_json_value(value: Any) -> Any:
+    """Copy validated JSON data into built-in containers."""
+    if isinstance(value, Mapping):
+        return {key: _copy_json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_copy_json_value(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True, init=False)
 class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-arguments
     """Hold and validate external-LLM configuration from the shared YAML file."""
 
     base_url: str
     model: str
-    reasoning_effort: str
+    reasoning_effort: str | None
     temperature: float
-    max_completion_tokens: int
+    max_completion_tokens: int | None
     max_concurrent_requests: int
     request_timeout_seconds: float
     max_http_attempts: int
@@ -82,6 +152,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
     min_messages_per_conversation: int
     system_prompt_template: str
     correction_feedback_template: str
+    extra_body_parameters: dict[str, Any]
 
     # pylint: disable=unused-argument
     # pylint: disable-next=too-many-locals,too-many-positional-arguments
@@ -89,9 +160,9 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         self,
         base_url: str | None = None,
         model: str | None = None,
-        reasoning_effort: str | None = None,
+        reasoning_effort: str | None | _UnsetValue = _UNSET,
         temperature: float | None = None,
-        max_completion_tokens: int | None = None,
+        max_completion_tokens: int | str | None | _UnsetValue = _UNSET,
         max_concurrent_requests: int | None = None,
         request_timeout_seconds: float | None = None,
         max_http_attempts: int | None = None,
@@ -103,6 +174,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         min_messages_per_conversation: int | None = None,
         system_prompt_template: str | None = None,
         correction_feedback_template: str | None = None,
+        extra_body_parameters: Mapping[str, Any] | _UnsetValue = _UNSET,
     ) -> None:
         arguments = locals()
         provided = {item.name: arguments[item.name] for item in fields(self)}
@@ -114,12 +186,30 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         missing = sorted(names - set(defaults))
         if missing:
             raise ValueError(f"Missing LLM configuration key: llm.{missing[0]}")
+        explicit_null_fields = {
+            "reasoning_effort",
+            "max_completion_tokens",
+            "extra_body_parameters",
+        }
         for item in fields(self):
             value = provided[item.name]
-            if value is None:
+            if value is _UNSET or (
+                value is None and item.name not in explicit_null_fields
+            ):
                 value = defaults[item.name]
+            if (
+                item.name in {"reasoning_effort", "max_completion_tokens"}
+                and isinstance(value, str)
+                and not value.strip()
+            ):
+                value = None
             object.__setattr__(self, item.name, value)
         self.validate()
+        object.__setattr__(
+            self,
+            "extra_body_parameters",
+            _copy_json_value(self.extra_body_parameters),
+        )
 
     # pylint: enable=unused-argument
     @staticmethod
@@ -168,10 +258,21 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         if unknown:
             raise ValueError(f"Unknown LLM configuration key: llm.{unknown[0]}")
         updates: dict[str, Any] = {}
+        optional_fields = {"reasoning_effort", "max_completion_tokens"}
         for name, raw_value in values.items():
             key = f"llm.{name}"
             if raw_value is None:
+                if name in optional_fields:
+                    updates[name] = None
+                    continue
                 raise ValueError(f"{key} must not be null")
+            if (
+                name in optional_fields
+                and isinstance(raw_value, str)
+                and not raw_value.strip()
+            ):
+                updates[name] = None
+                continue
             parser = parsers.get(name)
             if parser is not None and isinstance(raw_value, str):
                 updates[name] = parser(key, raw_value)
@@ -185,7 +286,6 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
         string_fields = (
             "base_url",
             "model",
-            "reasoning_effort",
             "api_key_env",
             "api_key_file",
             "system_prompt_template",
@@ -195,8 +295,12 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"llm.{name} must be a non-empty string")
+        if self.reasoning_effort is not None and (
+            not isinstance(self.reasoning_effort, str)
+            or not self.reasoning_effort.strip()
+        ):
+            raise ValueError("llm.reasoning_effort must be null or a non-empty string")
         integer_fields = (
-            "max_completion_tokens",
             "max_concurrent_requests",
             "max_http_attempts",
             "max_correction_attempts",
@@ -208,6 +312,14 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool):
                 raise ValueError(f"llm.{name} must be an integer")
+        if self.max_completion_tokens is not None and (
+            not isinstance(self.max_completion_tokens, int)
+            or isinstance(self.max_completion_tokens, bool)
+        ):
+            raise ValueError(
+                "llm.max_completion_tokens must be null, empty, or an integer"
+            )
+        _validate_extra_body_parameters(self.extra_body_parameters)
         for name in ("temperature", "request_timeout_seconds"):
             value = getattr(self, name)
             if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -244,7 +356,7 @@ class LLMSettings:  # pylint: disable=too-many-instance-attributes,too-many-argu
             raise ValueError(
                 "llm.request_timeout_seconds must be greater than 0 and at most 600"
             )
-        if self.max_completion_tokens < 1:
+        if self.max_completion_tokens is not None and self.max_completion_tokens < 1:
             raise ValueError("llm.max_completion_tokens must be at least 1")
         if self.temperature < 0:
             raise ValueError("llm.temperature must not be negative")
@@ -336,7 +448,8 @@ class OpenAICompatibleClient:  # pylint: disable=too-few-public-methods
     ) -> None:
         if not api_key:
             raise ValueError("API key must not be empty")
-        self._settings = settings
+        settings.validate()
+        self._settings = deepcopy(settings)
         self._api_key = api_key
         self._environment = os.environ if environment is None else environment
         self._post = httpx.post if http_post is None else http_post
@@ -353,14 +466,17 @@ class OpenAICompatibleClient:  # pylint: disable=too-few-public-methods
                 base_url = environment_value.strip()
                 break
         base_url = base_url.rstrip("/")
-        payload = {
+        payload: dict[str, Any] = {
             "model": self._settings.model,
             "temperature": self._settings.temperature,
-            "reasoning_effort": self._settings.reasoning_effort,
-            "messages": messages,
-            "response_format": {"type": "json_object"},
-            "max_completion_tokens": self._settings.max_completion_tokens,
         }
+        if self._settings.reasoning_effort is not None:
+            payload["reasoning_effort"] = self._settings.reasoning_effort
+        payload["messages"] = messages
+        payload["response_format"] = {"type": "json_object"}
+        if self._settings.max_completion_tokens is not None:
+            payload["max_completion_tokens"] = self._settings.max_completion_tokens
+        payload.update(_copy_json_value(self._settings.extra_body_parameters))
         headers = {"Authorization": f"Bearer {self._api_key}"}
         url = f"{base_url}/chat/completions"
         attempts = self._settings.max_http_attempts

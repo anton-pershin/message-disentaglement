@@ -174,6 +174,10 @@ class ConfigurationTests(unittest.TestCase):
                         f"output_json={output_path}",
                         "llm.model=cli-model",
                         "+llm.max_concurrent_requests=2",
+                        "llm.reasoning_effort=null",
+                        "+llm.max_completion_tokens=",
+                        "llm.extra_body_parameters.chat_template_kwargs.enable_thinking=false",
+                        "+llm.extra_body_parameters.max_tokens=4096",
                     ],
                     config_path=config_path,
                 )
@@ -184,6 +188,15 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(settings.base_url, "https://file.invalid/v1")
         self.assertEqual(settings.model, "cli-model")
         self.assertEqual(settings.max_concurrent_requests, 2)
+        self.assertIsNone(settings.reasoning_effort)
+        self.assertIsNone(settings.max_completion_tokens)
+        self.assertEqual(
+            settings.extra_body_parameters,
+            {
+                "chat_template_kwargs": {"enable_thinking": False},
+                "max_tokens": 4096,
+            },
+        )
 
     def test_default_config_path_does_not_depend_on_current_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

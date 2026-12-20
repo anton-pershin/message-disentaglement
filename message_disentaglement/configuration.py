@@ -9,6 +9,12 @@ import yaml
 DEFAULT_CONFIG_PATH = (
     Path(__file__).resolve().parent.parent / "config" / "config_disentangle.yaml"
 )
+_TYPED_OVERRIDE_PREFIX = "llm.extra_body_parameters"
+_TYPED_OVERRIDE_KEYS = {
+    "llm.reasoning_effort",
+    "llm.max_completion_tokens",
+    _TYPED_OVERRIDE_PREFIX,
+}
 
 
 def load_configuration(
@@ -40,6 +46,16 @@ def _apply_override(configuration: dict[str, Any], key: str, value: str) -> None
     parts = normalized.split(".")
     if not normalized or any(not part for part in parts):
         raise ValueError(f"Invalid configuration override key: {key!r}")
+    parsed_value: Any = value
+    if normalized in _TYPED_OVERRIDE_KEYS or normalized.startswith(
+        f"{_TYPED_OVERRIDE_PREFIX}."
+    ):
+        try:
+            parsed_value = yaml.safe_load(value)
+        except yaml.YAMLError as error:
+            raise ValueError(
+                f"Unable to parse configuration override {normalized}"
+            ) from error
     target = configuration
     for part in parts[:-1]:
         child = target.get(part)
@@ -51,4 +67,4 @@ def _apply_override(configuration: dict[str, Any], key: str, value: str) -> None
                 f"Configuration key {part!r} must be a mapping for override {key!r}"
             )
         target = child
-    target[parts[-1]] = value
+    target[parts[-1]] = parsed_value
