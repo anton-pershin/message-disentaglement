@@ -550,13 +550,37 @@ def _grouping_hints_prompt(hints: list[list[int]]) -> str:
     )
 
 
-def _split_hints_prompt(split_hints: list[list[int]]) -> str:
+def _split_hints_prompt(
+    split_hints: list[list[int]], messages: list[dict[str, Any]]
+) -> str:
     """Render correction feedback only when a complete response splits hints."""
     if not split_hints:
         return ""
+    quoted_groups: list[dict[str, Any]] = []
+    for group in split_hints:
+        seen: set[int] = set()
+        quoted_messages: list[dict[str, Any]] = []
+        for index in group:
+            if index in seen:
+                continue
+            seen.add(index)
+            message = messages[index]
+            text = message["text"]
+            if len(text) > 200:
+                text = text[:197] + "..."
+            quoted_messages.append(
+                {
+                    "index": index,
+                    "person_id": message["person_id"],
+                    "text": text,
+                }
+            )
+        quoted_groups.append({"indices": group, "messages": quoted_messages})
+    quoted = json.dumps(quoted_groups, ensure_ascii=False)
     return (
-        f" Split grouping hints: {json.dumps(split_hints)}. All indices in each "
-        "split hint must stay in the same conversation."
+        f" Split grouping hints: {json.dumps(split_hints)}. "
+        f"Split grouping hint messages: {quoted}. All indices in each split hint "
+        "must stay in the same conversation."
     )
 
 
@@ -638,7 +662,7 @@ class LLMTransformer:
         last_error: PartitionError | None = None
         for correction_attempt in range(self._settings.max_correction_attempts + 1):
             if correction_attempt:
-                feedback = self._correction_feedback(content, len(messages), hints)
+                feedback = self._correction_feedback(content, messages, hints)
                 conversation.extend(
                     [
                         {"role": "assistant", "content": content},
@@ -700,8 +724,12 @@ class LLMTransformer:
         )
 
     def _correction_feedback(
-        self, content: str, message_count: int, hints: list[list[int]]
+        self,
+        content: str,
+        messages: list[dict[str, Any]],
+        hints: list[list[int]],
     ) -> str:
+        message_count = len(messages)
         indices: list[int] = []
         try:
             payload = json.loads(content)
@@ -724,7 +752,7 @@ class LLMTransformer:
                 "missing_indices": missing,
                 "duplicate_indices": duplicates,
                 "last_message_index": message_count - 1,
-                "split_hints": _split_hints_prompt(split_hints),
+                "split_hints": _split_hints_prompt(split_hints, messages),
             },
         )
 

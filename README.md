@@ -98,6 +98,8 @@ Extra parameters cannot replace the standard request fields `model`, `temperatur
 
 The system template supports `$conversation_range`, `$min_messages_per_conversation`, `$speakers`, and `$grouping_hints`. The correction template supports `$missing_indices`, `$duplicate_indices`, `$last_message_index`, and `$split_hints`. The grouping placeholders expand to optional constraint fragments; they are empty when the corresponding hints are absent or intact. Use `$$` for a literal dollar sign. These are Python `string.Template` substitutions; wire-format keys and error messages remain in code. Settings validate template syntax and allowed placeholder names when constructed.
 
+For a structurally valid response that splits grouping hints, `$split_hints` retains the split index lists and adds `Split grouping hint messages:` followed by a JSON array. Each array item contains the original `indices` list and a `messages` list. Each message object contains `index`, `person_id`, and `text`. Text longer than 200 characters is rendered as its first 197 characters followed by `...`; shorter text is unchanged. JSON encoding preserves Unicode and escapes quotes, backslashes, and line breaks. A repeated index remains in `indices` but occurs only once in that group's `messages`. A message shared by overlapping split groups occurs in each group so every group is self-contained. The initial `$grouping_hints` fragment remains index-only. Both placeholders retain their existing empty-value behavior, and custom templates need no new placeholders.
+
 The model must return every zero-based input index exactly once. Up to three correction requests are allowed for invalid partitions; configure this bound with `llm.max_correction_attempts`. Invalid output, missing credentials, unavailable APIs, and exhausted HTTP retries cause a non-zero exit status and no complete prediction file.
 
 ## Library use
@@ -180,7 +182,7 @@ Each hint is a non-empty list of zero-based integer message indices. Every index
 
 A hint is a constraint, not a conversation label: all its messages must receive the same `predicted_conversation_id`. Different hint groups may share a conversation, and unhinted messages may join any conversation. Overlapping hints apply both equality constraints. The model still infers conversation IDs, count, and naming.
 
-The default system prompt states the current groups and this constraint before the initial request. A response that splits a group fails partition validation. The correction feedback names each split group, and every corrected response is checked again. Exhausting `llm.max_correction_attempts` fails the run without a complete prediction file.
+The default system prompt states the current groups and this constraint before the initial request. A response that splits a group fails partition validation. The correction feedback names each split group and quotes its messages with bounded text, and every corrected response is checked again. Exhausting `llm.max_correction_attempts` fails the run without a complete prediction file.
 
 The user payload contains only message indices, text, and person IDs. Output is UTF-8 JSONL with one prediction per input thread and only the documented prediction fields; input hints are not copied to output:
 
