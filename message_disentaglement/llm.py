@@ -11,7 +11,7 @@ from dataclasses import dataclass, fields
 from math import isfinite
 from pathlib import Path
 from string import Template
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol, overload
 
 import httpx
 
@@ -25,6 +25,20 @@ class ExternalAPIError(RuntimeError):
 
 class PartitionError(ValueError):
     """Report an invalid conversation partition returned by the model."""
+
+
+@dataclass(frozen=True)
+class ThreadResult:
+    """Contain one ordered prediction or expected per-thread execution error."""
+
+    thread_index: int
+    prediction: Prediction | None = None
+    error: ExternalAPIError | PartitionError | None = None
+
+    def __post_init__(self) -> None:
+        """Require exactly one outcome so failures cannot look like successes."""
+        if (self.prediction is None) == (self.error is None):
+            raise ValueError("ThreadResult requires exactly one prediction or error")
 
 
 class ChatClient(Protocol):  # pylint: disable=too-few-public-methods
@@ -553,7 +567,19 @@ class LLMTransformer:
         self._client = client
         self._settings = settings
 
-    def transform_many(self, threads: list[Thread]) -> list[Prediction]:
+    @overload
+    def transform_many(
+        self, threads: list[Thread], *, fail_soft: Literal[False] = False
+    ) -> list[Prediction]: ...
+
+    @overload
+    def transform_many(
+        self, threads: list[Thread], *, fail_soft: Literal[True]
+    ) -> list[ThreadResult]: ...
+
+    def transform_many(
+        self, threads: list[Thread], *, fail_soft: bool = False
+    ) -> list[Prediction] | list[ThreadResult]:
         """Transform threads concurrently while retaining their input order."""
         if not threads:
             return []
@@ -561,6 +587,8 @@ class LLMTransformer:
             max_workers=self._settings.max_concurrent_requests
         )
         try:
+            if fail_soft:
+                return list(executor.map(self._transform_result, enumerate(threads)))
             return list(executor.map(self._transform_indexed, enumerate(threads)))
         finally:
             executor.shutdown(wait=True, cancel_futures=True)
@@ -574,6 +602,15 @@ class LLMTransformer:
             raise ExternalAPIError(f"Thread {index}: {error}") from error
         except PartitionError as error:
             raise PartitionError(f"Thread {index}: {error}") from error
+
+    def _transform_result(self, indexed_thread: tuple[int, Thread]) -> ThreadResult:
+        """Capture only expected per-thread failures in an ordered result."""
+        index, _ = indexed_thread
+        try:
+            prediction = self._transform_indexed(indexed_thread)
+        except (ExternalAPIError, PartitionError) as error:
+            return ThreadResult(thread_index=index, error=error)
+        return ThreadResult(thread_index=index, prediction=prediction)
 
     def transform(self, thread: Thread) -> Prediction:
         """Return one complete prediction with bounded correction attempts."""
