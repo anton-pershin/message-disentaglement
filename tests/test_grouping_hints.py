@@ -73,6 +73,24 @@ class FakeChatClient:
         return self.responses.pop(0)
 
 
+def repair_split(
+    thread: dict[str, Any], first_response: str, settings: LLMSettings | None = None
+) -> tuple[FakeChatClient, dict[str, Any]]:
+    """Return a fake client and prediction after one split-hint correction."""
+    repaired = partition([("merged", list(range(len(thread["messages"]))))])
+    client = FakeChatClient([first_response, repaired])
+    prediction = LLMTransformer(client, settings or LLMSettings()).transform(thread)
+    return client, prediction
+
+
+def split_hint_message_data(feedback: str) -> list[dict[str, Any]]:
+    """Decode the JSON message data embedded in split-hint feedback."""
+    marker = "Split grouping hint messages: "
+    serialized = feedback.split(marker, maxsplit=1)[1]
+    data, _ = json.JSONDecoder().raw_decode(serialized)
+    return data
+
+
 class ThreadValidationTests(unittest.TestCase):
     """Check the shared optional-hints input contract."""
 
@@ -231,7 +249,109 @@ class TransformerTests(unittest.TestCase):
         feedback = client.calls[1][3]["content"]
         self.assertIn("Split grouping hints: [[0, 1]]", feedback)
         self.assertIn("must stay in the same conversation", feedback)
+        self.assertEqual(
+            split_hint_message_data(feedback),
+            [
+                {
+                    "indices": [0, 1],
+                    "messages": [
+                        {
+                            "index": 0,
+                            "person_id": "Person_0",
+                            "text": "Message 0",
+                        },
+                        {
+                            "index": 1,
+                            "person_id": "Person_1",
+                            "text": "Message 1",
+                        },
+                    ],
+                }
+            ],
+        )
         self.assertEqual(hint_respect_rate([thread], [prediction]), 100.0)
+
+    def test_correction_quotes_multiple_and_overlapping_split_groups(self) -> None:
+        thread = make_thread(4)
+        thread["hints"] = [[0, 2], [2, 3], [1, 3]]
+        split = partition([("one", [0, 3]), ("two", [1]), ("three", [2])])
+        client, prediction = repair_split(thread, split)
+        feedback = client.calls[1][3]["content"]
+        groups = split_hint_message_data(feedback)
+        self.assertEqual(
+            [group["indices"] for group in groups], [[0, 2], [2, 3], [1, 3]]
+        )
+        self.assertEqual(
+            [[message["index"] for message in group["messages"]] for group in groups],
+            [[0, 2], [2, 3], [1, 3]],
+        )
+        for group in groups:
+            for message in group["messages"]:
+                source = thread["messages"][message["index"]]
+                self.assertEqual(message["person_id"], source["person_id"])
+                self.assertEqual(message["text"], source["text"])
+        self.assertEqual(groups[0]["messages"][1], groups[1]["messages"][0])
+        self.assertEqual(hint_respect_rate([thread], [prediction]), 100.0)
+
+    def test_correction_truncates_text_and_preserves_json_content(self) -> None:
+        thread = make_thread(6)
+        texts = [
+            "a" * 199,
+            "b" * 200,
+            "c" * 201,
+            "Я🙂" * 150,
+            'Quote " and slash \\ and line\nbreak',
+            "",
+        ]
+        for message, text in zip(thread["messages"], texts, strict=True):
+            message["text"] = text
+        thread["hints"] = [list(range(6))]
+        split = partition([("one", [0, 2, 4]), ("two", [1, 3, 5])])
+        client, _ = repair_split(thread, split)
+        feedback = client.calls[1][3]["content"]
+        messages = split_hint_message_data(feedback)[0]["messages"]
+        self.assertEqual(messages[0]["text"], texts[0])
+        self.assertEqual(messages[1]["text"], texts[1])
+        self.assertEqual(messages[2]["text"], "c" * 197 + "...")
+        self.assertEqual(messages[3]["text"], texts[3][:197] + "...")
+        self.assertEqual(messages[4]["text"], texts[4])
+        self.assertEqual(messages[5]["text"], "")
+        self.assertTrue(all(len(message["text"]) <= 200 for message in messages))
+        self.assertIn("Я🙂", feedback)
+        self.assertIn("\\n", feedback)
+
+    def test_correction_deduplicates_repeated_indices_in_message_list(self) -> None:
+        thread = make_thread(3)
+        thread["hints"] = [[0, 2, 0]]
+        split = partition([("one", [0, 1]), ("two", [2])])
+        client, _ = repair_split(thread, split)
+        group = split_hint_message_data(client.calls[1][3]["content"])[0]
+        self.assertEqual(group["indices"], [0, 2, 0])
+        self.assertEqual([message["index"] for message in group["messages"]], [0, 2])
+
+    def test_structural_failure_with_hints_keeps_split_placeholder_empty(self) -> None:
+        settings = LLMSettings(correction_feedback_template="Correction:$split_hints")
+        thread = make_thread(2)
+        thread["hints"] = [[0, 1]]
+        client = FakeChatClient(
+            [partition([("one", [0])]), partition([("merged", [0, 1])])]
+        )
+        LLMTransformer(client, settings).transform(thread)
+        self.assertEqual(client.calls[1][3]["content"], "Correction:")
+
+    def test_custom_correction_template_without_split_placeholder_is_unchanged(
+        self,
+    ) -> None:
+        settings = LLMSettings(
+            correction_feedback_template=(
+                "Repair through $last_message_index; missing $missing_indices"
+            )
+        )
+        thread = make_thread(2)
+        thread["hints"] = [[0, 1]]
+        split = partition([("one", [0]), ("two", [1])])
+        client, _ = repair_split(thread, split, settings)
+        self.assertEqual(client.calls[1][3]["content"], "Repair through 1; missing []")
 
     def test_persistent_split_exhausts_correction_attempts(self) -> None:
         thread = make_thread(2)
@@ -244,6 +364,7 @@ class TransformerTests(unittest.TestCase):
             transformer.transform(thread)
         self.assertIn("after 1 correction attempt", str(context.exception))
         self.assertIn("[[0, 1]]", str(context.exception))
+        self.assertNotIn("Split grouping hint messages", str(context.exception))
         self.assertEqual(len(client.calls), 2)
 
     def test_hint_respect_rate_is_computable_for_diagnostic_splits(self) -> None:
